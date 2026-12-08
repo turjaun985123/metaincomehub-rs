@@ -67,8 +67,8 @@ Legend: [x] shipped+CI-green · [ ] pending wave · [L] live-proof only
   Submission + rows + payments, Excel report to Telegram group; closed page when inactive/out-of-window
 - [ ] Pricing tiers per OK count; ProcessedReport generation (admin, below)
 ### payments (`/payments/`)
-- [ ] `GET settings/` · `GET api/methods/` · `POST api/methods/save/` · `POST api/methods/<id>/delete/`
-- [ ] `GET api/methods/list-grouped/` · `POST api/methods/batch-save/` · `POST api/methods/batch-delete/` · `GET api/used-methods/`
+- [x] `GET settings/` · `GET api/methods/` · `POST api/methods/save/` · `POST api/methods/<id>/delete/`
+- [x] `GET api/methods/list-grouped/` · `POST api/methods/batch-save/` · `POST api/methods/batch-delete/` · `GET api/used-methods/`
 ### alllinks (`/all-links/`)
 - [ ] `GET /` (APK + work methods + channels) · `GET work-methods/` · `GET work-methods/<pk>/thumbnail/` (Telegram proxy; YouTube hqdefault fallback)
 - [ ] `GET apks/` · `GET channels/` · `GET about-us/` (singleton config)
@@ -109,7 +109,9 @@ improvement over source, same visual theme).
   commands; the public link is a live-proof item until run from an open network.
 - Wave 4: coins + bot/webhook — shipped in the broadcast commit series (CI verdict recorded below).
 - Wave 5: instagram_work (sessions, Excel submit + dedup + payments, used-methods, Telegram Excel forward) — shipped with Wave 4/broadcast fixes.
-- Wave 6+: payments → alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
+- Wave 6: payments (settings page + all 7 JSON APIs with the source's exact error strings and
+  batch semantics) — shipped with the Wave 5 fix round.
+- Wave 7+: alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
 
 ## Live-only features (post-zip updates — same-to-same requirements)
 

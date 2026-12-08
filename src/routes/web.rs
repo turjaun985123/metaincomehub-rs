@@ -1,7 +1,7 @@
 use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin, coins, home, instagram, telegram_auth};
+use crate::http::handlers::{admin, coins, home, instagram, payments, telegram_auth};
 
 pub fn routes(route: &mut Router) {
     route.get("/", home::index);
@@ -32,6 +32,15 @@ pub fn routes(route: &mut Router) {
     route.get("/instagram-work/submit/{id}/used-methods/", instagram::used_methods);
     route.get("/instagram-work/submit/{id}/", instagram::submit_form);
     route.post("/instagram-work/submit/{id}/", instagram::submit_store);
+
+    route.get("/payments/settings/", payments::settings);
+    route.get("/payments/api/methods/", payments::api_list);
+    route.post("/payments/api/methods/save/", payments::api_save);
+    route.post("/payments/api/methods/{id}/delete/", payments::api_delete);
+    route.get("/payments/api/methods/list-grouped/", payments::api_list_grouped);
+    route.post("/payments/api/methods/batch-save/", payments::api_batch_save);
+    route.post("/payments/api/methods/batch-delete/", payments::api_batch_delete);
+    route.get("/payments/api/used-methods/", payments::api_used_methods);
 
     // Custom admin panel (is_admin-gated inside the handlers)
     route.get("/admin/coins/", admin::coins_index);

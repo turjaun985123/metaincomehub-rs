@@ -11,7 +11,7 @@ use laravel::http::{Response, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::time::{Date, Time};
+use laravel::time::civil::{Date, Time};
 use serde::Serialize;
 use serde_json::json;
 

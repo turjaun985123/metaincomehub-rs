@@ -1,7 +1,7 @@
 use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use laravel::time::Time;
+use laravel::time::civil::Time;
 
 use metaincomehub_rs::models::{
     GlobalPaymentMethod, SessionColumn, Submission, SubmissionLine, SubmissionPayment, SubmissionSession,
