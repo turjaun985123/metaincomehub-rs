@@ -60,7 +60,7 @@ async fn save_list_and_delete_method(app: Application) {
         }));
 
     let saved = UserPaymentMethod::query().first().await.expect("query").expect("saved");
-    app.post(&format!("/payments/api/methods/{}/delete/", saved.id))
+    app.post(format!("/payments/api/methods/{}/delete/", saved.id))
         .acting_as(&user)
         .await
         .assert_ok()

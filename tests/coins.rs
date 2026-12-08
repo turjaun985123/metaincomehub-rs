@@ -28,7 +28,7 @@ async fn make_coin_with_tier() -> (Coin, PriceTier) {
         coin_id: coin.id,
         min_amount: 1000,
         max_amount: 10000,
-        price_per_k: "50.00",
+        price_per_k: "50.00".parse().expect("decimal"),
     })
     .await
     .expect("tier");

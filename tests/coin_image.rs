@@ -47,8 +47,8 @@ async fn admin_can_upload_a_coin_photo_and_the_card_uses_it(app: Application) {
     let response = app
         .get(&format!("/admin/coins/{}/json/", coin.id))
         .acting_as(&admin)
-        .await
-        .assert_ok();
+        .await;
+    response.assert_ok();
     let image_url = response.json()["image_url"].as_str().expect("image url").to_string();
     assert!(
         image_url.starts_with("/storage/coins/"),
@@ -87,7 +87,7 @@ async fn coin_without_photo_has_no_image_url(app: Application) {
     let response = app
         .get(&format!("/admin/coins/{}/json/", coin.id))
         .acting_as(&admin)
-        .await
-        .assert_ok();
+        .await;
+    response.assert_ok();
     assert_eq!(response.json()["image_url"], serde_json::Value::Null);
 }

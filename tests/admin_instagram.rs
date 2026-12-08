@@ -44,7 +44,7 @@ async fn make_session() -> SubmissionSession {
         session_id: session.id,
         min_count: 1,
         max_count: None,
-        price_per_ok: "2.50",
+        price_per_ok: "2.50".parse().expect("decimal"),
     })
     .await
     .expect("tier");
@@ -100,8 +100,8 @@ async fn download_workbook_for_date(app: Application) {
     let response = app
         .get(&format!("/admin/sessions/{}/download/?date={today}", session.id))
         .acting_as(&admin)
-        .await
-        .assert_ok();
+        .await;
+    response.assert_ok();
     assert!(
         response
             .header("content-type")
@@ -152,8 +152,8 @@ async fn process_report_marks_ok_and_prices(app: Application) {
             laravel::http::client::Attachment::from_data("alice\ncarol\n".as_bytes().to_vec(), "ok.txt")
                 .mime("text/plain"),
         )
-        .await
-        .assert_ok();
+        .await;
+    response.assert_ok();
     assert!(
         response
             .header("content-type")
@@ -231,7 +231,7 @@ async fn ban_and_suspend_actions(app: Application) {
         .json(json!({ "action": "unban", "profile_ids": [profile.id] }))
         .await
         .assert_ok();
-    let after = TelegramProfile::find(profile.id).await.expect("q").expect("profile");
+    let mut after = TelegramProfile::find(profile.id).await.expect("q").expect("profile");
     assert!(!after.is_banned);
     assert!(after.banned_until.is_none());
     let _ = update!(after {
@@ -250,13 +250,16 @@ async fn configs_singletons_and_report_marks(app: Application) {
         .form([("message_text", "Hello admins"), ("button_text", "Open")])
         .await
         .assert_redirect_to("/admin/configs/");
+    let report_date = "2026-12-08".to_string();
+    let report_file = "ok.txt".to_string();
+    let report_total = "42".to_string();
     app.post("/admin/configs/reports/")
         .acting_as(&admin)
         .form([
             ("session_id", &session.id.to_string()),
-            ("target_date", "2026-12-08"),
-            ("ok_list_file_name", "ok.txt"),
-            ("total_ok_usernames", "42"),
+            ("target_date", &report_date),
+            ("ok_list_file_name", &report_file),
+            ("total_ok_usernames", &report_total),
         ])
         .await
         .assert_redirect_to("/admin/configs/");
