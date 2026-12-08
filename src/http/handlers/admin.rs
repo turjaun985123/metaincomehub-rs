@@ -51,6 +51,7 @@ pub async fn coins_index(user: Authenticated<User>) -> laravel::Result<Page> {
 }
 
 #[laravel::input]
+#[validate(anyone)]
 pub struct CoinImageInput {
     pub image: Option<UploadedFile>,
 }
@@ -65,11 +66,10 @@ fn back_to_coins(message: &str) -> laravel::Result<Response> {
 pub async fn coin_image_store(
     user: Authenticated<User>,
     Params(id): Params<i64>,
-    request: Request,
+    laravel::validation::Valid(input): laravel::validation::Valid<CoinImageInput>,
 ) -> laravel::Result<Response> {
     require_admin(&user)?;
     let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    let input: CoinImageInput = request.parse()?;
 
     let Some(file) = input.image else {
         return back_to_coins("Please choose an image file.");

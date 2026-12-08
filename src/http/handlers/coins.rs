@@ -240,6 +240,7 @@ pub async fn calculate(_user: Authenticated<User>, Query(query): Query<Calculate
 }
 
 #[laravel::input]
+#[validate(anyone)]
 pub struct SubmitOrderInput {
     pub telegram_username: Option<String>,
     pub sender_token: Option<String>,
@@ -259,10 +260,9 @@ pub async fn submit_order(
     user: Authenticated<User>,
     telegram_config: Section<Telegram>,
     Params(id): Params<i64>,
-    request: Request,
+    laravel::validation::Valid(input): laravel::validation::Valid<SubmitOrderInput>,
 ) -> laravel::Result<Response> {
     let coin = active_coin(id).await?;
-    let input: SubmitOrderInput = request.parse()?;
 
     // Identity from the verified Telegram session.
     let profile = TelegramProfile::query()

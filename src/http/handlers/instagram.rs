@@ -239,6 +239,7 @@ pub async fn submit_form(user: Authenticated<User>, Params(id): Params<i64>) -> 
 }
 
 #[laravel::input]
+#[validate(anyone)]
 pub struct SubmitInput {
     pub id_count: Option<String>,
     pub excel_file: Option<UploadedFile>,
@@ -278,14 +279,12 @@ pub async fn submit_store(
     user: Authenticated<User>,
     telegram_config: Section<Telegram>,
     Params(id): Params<i64>,
-    request: Request,
+    laravel::validation::Valid(input): laravel::validation::Valid<SubmitInput>,
 ) -> laravel::Result<Page> {
     let ctx = match submit_context(id).await? {
         Ok(ctx) => ctx,
         Err(closed) => return Ok(closed),
     };
-
-    let input: SubmitInput = request.parse()?;
     let mut errors: Vec<String> = Vec::new();
 
     // Form validation (source SubmissionForm).
