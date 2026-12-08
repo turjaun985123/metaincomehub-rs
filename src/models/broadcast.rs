@@ -61,7 +61,7 @@ pub struct BroadcastDelivery {
 
     #[belongs_to]
     pub broadcast: BelongsTo<Broadcast>,
-    #[belongs_to]
+    #[belongs_to(foreign_key = "telegram_profile_id")]
     pub profile: BelongsTo<TelegramProfile>,
 }
 
