@@ -1,0 +1,123 @@
+//! `TelegramCheckMiddleware` + `BanCheckMiddleware` from
+//! `metaincomehub/middleware.py` (source behaviour, framework idioms).
+
+use laravel::auth::Auth;
+use laravel::http::{Next, Request, Response, middleware};
+use laravel::model::update;
+
+use crate::models::{TelegramProfile, User};
+
+const TELEGRAM_CHECK_SKIP: [&str; 6] = [
+    "/api/auth/tg-login/",
+    "/require-telegram/",
+    "/admin/",
+    "/static/",
+    "/media/",
+    "/build/",
+];
+
+const BAN_CHECK_SKIP: [&str; 7] = [
+    "/api/auth/tg-login/",
+    "/require-telegram/",
+    "/banned/",
+    "/admin/",
+    "/static/",
+    "/media/",
+    "/build/",
+];
+
+fn redirect_to(path: &str) -> Response {
+    Response::new("").with_status(302).with_header("location", path)
+}
+
+async fn profile_for(auth: &Auth<User>) -> laravel::Result<Option<TelegramProfile>> {
+    let Some(user) = auth.user().await? else {
+        return Ok(None);
+    };
+    TelegramProfile::query()
+        .filter(TelegramProfile::user_id.eq(user.id as i64))
+        .first()
+        .await
+}
+
+/// Blocks authenticated Telegram users whose `tg_web_check` cookie does not
+/// match the session token — the cookie can only be kept alive by JavaScript
+/// running inside the Telegram WebView (source docstring, middleware.py).
+#[middleware]
+pub async fn telegram_check(
+    auth: Auth<User>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    let path = request.path().to_string();
+    if TELEGRAM_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
+        return Ok(next.run(request).await);
+    }
+
+    let Some(_profile) = profile_for(&auth).await? else {
+        return Ok(next.run(request).await);
+    };
+
+    let (session_token, cookie_token) = {
+        let session = request.session()?;
+        (
+            session.get::<String>("tg_web_token"),
+            request.cookie("tg_web_check"),
+        )
+    };
+
+    if let (Some(session_token), Some(cookie_token)) = (&session_token, &cookie_token)
+        && session_token == cookie_token
+    {
+        return Ok(next.run(request).await);
+    }
+
+    tracing::warn!(
+        path,
+        has_session_token = session_token.is_some(),
+        has_cookie_token = cookie_token.is_some(),
+        "TelegramCheck blocked request (likely a plain browser)"
+    );
+
+    Ok(redirect_to("/require-telegram/").without_cookie("tg_web_check"))
+}
+
+/// Blocks banned Telegram users; expired suspensions auto-clear (source).
+#[middleware]
+pub async fn ban_check(
+    auth: Auth<User>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    let path = request.path().to_string();
+    if BAN_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
+        return Ok(next.run(request).await);
+    }
+
+    let Some(mut profile) = profile_for(&auth).await? else {
+        return Ok(next.run(request).await);
+    };
+
+    if profile.is_banned
+        && let Some(until) = profile.banned_until
+        && until <= laravel::now()
+    {
+        update!(profile {
+            is_banned: false,
+            banned_until: None::<laravel::time::Timestamp>,
+        })
+        .await?;
+        return Ok(next.run(request).await);
+    }
+
+    if profile.is_banned {
+        tracing::info!(
+            telegram_id = profile.telegram_id,
+            reason = profile.ban_reason,
+            "BanCheck blocked user"
+        );
+        return Ok(redirect_to("/banned/"));
+    }
+
+    Ok(next.run(request).await)
+}

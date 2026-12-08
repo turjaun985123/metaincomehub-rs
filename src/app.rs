@@ -1,7 +1,8 @@
+use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::http::middleware::{HandleInertiaRequests, ban_check, telegram_check};
 use crate::models::User;
 use crate::routes;
 
@@ -22,9 +23,13 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // tg_web_check must stay JS-readable: the Telegram WebView script
+            // refreshes it every 30s (source TelegramCheckMiddleware design).
+            middleware.replace(EncryptCookies::except(["tg_web_check"]));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
+                    .append(telegram_check)
+                    .append(ban_check);
             });
         })
 }
