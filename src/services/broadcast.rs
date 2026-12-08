@@ -137,7 +137,7 @@ pub async fn process_chunk(bot_token: &str, broadcast_id: i64, chunk_size: i64) 
         .filter(BroadcastDelivery::broadcast_id.eq(broadcast_id))
         .filter(BroadcastDelivery::status.eq(BroadcastDelivery::STATUS_QUEUED.to_string()))
         .order_by(BroadcastDelivery::id.asc())
-        .limit(chunk_size)
+        .limit(chunk_size.max(0) as u64)
         .get()
         .await?;
 

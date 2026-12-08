@@ -90,7 +90,7 @@ pub async fn handle_message(bot_token: &str, message: &serde_json::Value) -> lar
             create!(BotAdminSession {
                 telegram_id: from_id,
                 user_id: user.id as i64,
-                expires_at: (laravel::now() + SESSION_HOURS.hours()).into(),
+                expires_at: laravel::now() + SESSION_HOURS.hours(),
             })
             .await?;
             reply(
