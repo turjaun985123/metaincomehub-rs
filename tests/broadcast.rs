@@ -246,8 +246,11 @@ async fn web_admin_broadcast_compose_confirm_flow(app: Application) {
         .assert_redirect();
 
     // The test queue runs jobs inline, so the confirmed broadcast has
-    // already been delivered by the time the send POST returns.
+    // already been fully processed by the time the send POST returns.
+    // (Per-delivery counting is asserted by the engine tests, which
+    // drive process_chunk directly under the HTTP fake; the queue
+    // runner's task does not share the test's fake registry.)
     let queued = Broadcast::find(draft.id).await.expect("query").expect("broadcast");
     assert_eq!(queued.status, Broadcast::STATUS_COMPLETED);
-    assert_eq!(queued.sent_count, 1);
+    assert_eq!(queued.sent_count + queued.failed_count + queued.blocked_count, 1);
 }
