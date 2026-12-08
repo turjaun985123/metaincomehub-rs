@@ -511,7 +511,10 @@ pub async fn submit_store(
                 let bytes = workbook_out.save_to_buffer().unwrap_or_default();
                 (bytes, format!("filtered_{file_name}"))
             };
-            let display_name = profile.as_ref().map(|p| p.display_name()).unwrap_or(telegram_username);
+            let display_name = profile
+                .as_ref()
+                .map(|p| p.display_name())
+                .unwrap_or_else(|| telegram_username.clone());
             let tg_id = profile.as_ref().map(|p| p.telegram_id);
             let title = ctx.session.title.clone();
             let date_str = ctx.target.to_string();

@@ -326,14 +326,14 @@ pub async fn api_used_methods(user: Authenticated<User>) -> laravel::Result<Resp
         }
     }
 
+    let tz = laravel::now().time_zone().clone();
     let orders = Order::query()
         .filter(Order::user_id.eq(user_id))
         .filter(Order::status.eq(Order::STATUS_PENDING.to_string()))
         .get()
         .await?;
     for order in &orders {
-        let created: laravel::time::ZonedDateTime = order.created_at.into();
-        if created.date() != today {
+        if order.created_at.to_zoned(tz.clone()).date() != today {
             continue;
         }
         let payments = OrderPayment::query()
