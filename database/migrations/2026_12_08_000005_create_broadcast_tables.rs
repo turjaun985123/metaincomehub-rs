@@ -8,7 +8,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("broadcasts", |t| {
             t.id();
-            t.foreign_id("sender_user_id").nullable().constrained().null_on_delete();
+            t.foreign_id("sender_user_id").nullable().references("users").null_on_delete();
             t.big_integer("sender_telegram_id").default(0);
             t.text("text");
             t.string("status").length(20).default("draft").index();
