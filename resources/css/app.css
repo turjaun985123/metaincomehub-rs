@@ -1,0 +1,48 @@
+@import 'tailwindcss';
+
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+
+@theme {
+    --font-sans: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Outfit', 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+    --color-brand-50: #edfff7;
+    --color-brand-100: #d5ffee;
+    --color-brand-200: #aeffde;
+    --color-brand-300: #70ffc5;
+    --color-brand-400: #2bfda5;
+    --color-brand-500: #00e68a;
+    --color-brand-600: #00bf6e;
+    --color-brand-700: #009559;
+    --color-brand-800: #067549;
+    --color-brand-900: #07603e;
+    --color-surface-900: #0a0e17;
+    --color-surface-800: #0f1520;
+    --color-surface-700: #151d2e;
+    --color-surface-600: #1c2640;
+    --color-surface-500: #253252;
+}
+
+:root {
+    --bg: #0a0e17;
+    --fg: #e8ecf4;
+    --muted: #6b7a99;
+    --accent: #00e68a;
+    --accent-dim: rgba(0, 230, 138, 0.15);
+    --card: rgba(21, 29, 46, 0.7);
+    --border: rgba(107, 122, 153, 0.15);
+    --glow: rgba(0, 230, 138, 0.3);
+}
+
+body {
+    font-family: 'Space Grotesk', sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+}
+
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 3px; }

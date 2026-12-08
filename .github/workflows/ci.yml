@@ -1,0 +1,128 @@
+name: CI
+
+on:
+    push:
+        branches: [main, master, 0.x]
+    pull_request:
+
+permissions:
+    contents: write
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    rust:
+        name: Rust
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            # Override .cargo/config.toml's shared local build-dir for rust-cache...
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Lint
+              run: cargo clippy --all-targets -- -D warnings
+
+            - name: Test
+              run: cargo test
+
+    frontend:
+        name: Frontend
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Typecheck
+              run: npm run types:check
+
+            - name: Lint and format
+              run: npm run check
+
+            - name: Build assets
+              run: npm run build
+
+    artifact:
+        name: Artifact (release binary + assets)
+        needs: [rust, frontend]
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+            - name: Build frontend assets
+              run: |
+                  npm ci
+                  npm run build
+            - name: Build release binary (CI only — never build locally for hosting)
+              run: cargo build --release
+            - name: Package artifact metaincomehub-rs-<sha>
+              run: |
+                  PKG="dist/metaincomehub-rs-${GITHUB_SHA::7}"
+                  mkdir -p "$PKG/public"
+                  cp target/release/metaincomehub-rs "$PKG/"
+                  cp -r public/build "$PKG/public/build" 2>/dev/null || true
+                  cp public/favicon.ico "$PKG/public/" 2>/dev/null || true
+                  cp .env.example "$PKG/"
+                  cp HOSTING.md "$PKG/"
+                  tar -czf "metaincomehub-rs-${GITHUB_SHA::7}.tar.gz" -C dist "metaincomehub-rs-${GITHUB_SHA::7}"
+                  sha256sum "metaincomehub-rs-${GITHUB_SHA::7}.tar.gz" > "metaincomehub-rs-${GITHUB_SHA::7}.tar.gz.sha256"
+            - name: Upload artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: metaincomehub-rs-${{ github.sha }}
+                  path: |
+                      metaincomehub-rs-*.tar.gz
+                      metaincomehub-rs-*.tar.gz.sha256
+                  if-no-files-found: error
+            - name: Attach to GitHub Release (tags only)
+              if: startsWith(github.ref, 'refs/tags/')
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: gh release upload "${GITHUB_REF_NAME}" metaincomehub-rs-*.tar.gz metaincomehub-rs-*.tar.gz.sha256 --clobber || gh release create "${GITHUB_REF_NAME}" metaincomehub-rs-*.tar.gz metaincomehub-rs-*.tar.gz.sha256 --generate-notes

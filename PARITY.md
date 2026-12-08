@@ -1,0 +1,106 @@
+# PARITY.md — MetaIncomeHub: Django → Laravel for Rust (same-to-same)
+
+Source: Django 6.0.5 project (uploaded zip, 2026-12-08), ~6,073 LOC Python + ~7,271 template lines.
+Target: **laravel-rust 0.2.0** (crates.io `max_version` verified 2026-12-08), Laravel CLI 0.5.1, Rust 1.100.1.
+Repo: https://github.com/turjaun985123/metaincomehub-rs (PUBLIC)
+
+## Build / Host rule (user order 2026-12-08)
+- **Build/test: CI only.** No local cargo build/test/clippy — GitHub Actions is the only judge.
+- **Host: the downloaded CI artifact.** Every green CI run uploads `metaincomehub-rs-<sha>`
+  (release binary + frontend assets + `.env.example` + `HOSTING.md`, tar.gz + sha256).
+  Hosting = `gh run download` that artifact, verify sha256 + `file`, run THAT binary.
+  Releases: the same tarball is attached as a GitHub Release asset on tags.
+- After a hostable build: expose the locally-run CI artifact via **Cloudflare Tunnel**
+  (`cloudflared tunnel --url http://localhost:8000`), curl-verify the link, report it.
+  Host/tunnel die on VM restart — restart commands are in HOSTING.md.
+
+## DB decision (evidence)
+Source prod used PostgreSQL (`sslmode=require`). The `laravel new --rust` scaffold (0.2.0)
+selected the `database-postgres` feature by default and its CI template provisions
+Postgres 18 — the framework supports Postgres cleanly, so **Postgres is primary** for
+dev/test/prod (no SQLite divergence). Timezone Asia/Dhaka, locale en-us.
+
+## Security
+- Byte-level check (2026-12-08): the Telegram bot token in the source is
+  **env/settings-based — NO literal token was found** (bot-token pattern scan = 0).
+  The only hard-coded credential in the source was the **Django SECRET_KEY** in
+  `settings.py` / `settings.py.bak`; it must NOT be reused — this app uses its own
+  `APP_KEY` via `.env`. All secrets via `.env` only, never committed/printed here.
+  (If a bot token was ever committed anywhere else, rotating it via @BotFather
+  remains the safe owner action.)
+- Secret-scan (token patterns / `django-insecure`) runs before every push.
+
+## Open account item
+- User said "use jerinshop7 account": that GitHub user does **not exist** (API 404, search 0)
+  and is not logged in on this machine. Work proceeds in `turjaun985123/metaincomehub-rs`
+  (transferable later). NOT a code blocker.
+
+## Theme (applies to public site AND custom admin panel — no redesign)
+Dark bg `#0a0e17`; surfaces `#0f1520/#151d2e/#1c2640/#253252`; brand mint `#00e68a`
+(palette 50 `#edfff7` → 900 `#07603e`); fonts Space Grotesk (body) + Outfit (display);
+Font Awesome 6.5; glass cards `rgba(21,29,46,0.7)`; ambient green blobs + grid pattern;
+accent scrollbar/glow. Source of truth: `home/base.html` + `static/css/base.css` + app templates.
+
+## Inventory — routes (source → target, status)
+Legend: [x] shipped+CI-green · [ ] pending wave · [L] live-proof only
+
+### home
+- [ ] `GET /` (login-required, HomeButtons active ordered) · `GET /require-telegram/` · `GET /banned/`
+### telegram_auth (`/api/auth/`)
+- [ ] `POST tg-login/` — Telegram WebApp initData HMAC verify (WebAppData secret, 24h auth_date),
+  get-or-create user `tg_<id>` + TelegramProfile, session `tg_web_token`, `tg_web_check` cookie (300s, JS refresh 30s)
+- [ ] `GET profile/` (orders + submissions counts) · `GET history/` (orders paginated 3/page, submissions grouped by session+date, report-processed flags)
+- [ ] Middleware: TelegramCheck (skip tg-login/require-telegram/admin/static/media) + BanCheck
+  (permanent → /banned/, suspension expiry auto-clear)
+### coins (`/coins/`)
+- [ ] `GET /` active coins + tiers + receiver accounts · `GET <id>/` detail + tiers_json
+- [ ] `GET <id>/order/` form (saved payment methods only) · `POST <id>/order/submit/` (tier price,
+  screenshot ≤10MB upload → Telegram file_id + sha256 hash, OrderPayment rows, group notification thread)
+- [ ] `GET order/<order_id>/success/` · `GET api/calculate/?coin_id&amount` · `GET search/`
+- [ ] `GET order/<order_id>/screenshot/` proxy (hides bot token) · `POST telegram/webhook/`
+  (secret-header verify; /start → BotStartMessage; approve/reject callbacks → status + keyboard edit + user notification)
+- [ ] Bot service: MarkdownV2 messages, order photo+caption, status notifications, Excel-to-group, /start message, payment report
+### instagram_work (`/instagram-work/`)
+- [ ] `GET /` currently-open sessions (daily window, overnight aware) · `GET submit/<id>/used-methods/`
+- [ ] `GET|POST submit/<id>/` — Excel (openpyxl) upload parsed by SessionColumns, duplicate detection,
+  Submission + rows + payments, Excel report to Telegram group; closed page when inactive/out-of-window
+- [ ] Pricing tiers per OK count; ProcessedReport generation (admin, below)
+### payments (`/payments/`)
+- [ ] `GET settings/` · `GET api/methods/` · `POST api/methods/save/` · `POST api/methods/<id>/delete/`
+- [ ] `GET api/methods/list-grouped/` · `POST api/methods/batch-save/` · `POST api/methods/batch-delete/` · `GET api/used-methods/`
+### alllinks (`/all-links/`)
+- [ ] `GET /` (APK + work methods + channels) · `GET work-methods/` · `GET work-methods/<pk>/thumbnail/` (Telegram proxy; YouTube hqdefault fallback)
+- [ ] `GET apks/` · `GET channels/` · `GET about-us/` (singleton config)
+### Custom admin panel (`/admin/`, bespoke — NOT Django admin/Unfold)
+- [ ] Dashboard + CRUD for all 23 models with inlines (PriceTier/ReceiverAccount on Coin;
+  SessionColumn/PricingTier on Session; rows/payments on Submission)
+- [ ] Orders: card list + pagination (custom templates), change form, quick-action endpoint
+  `admin/coins/order/<order_id>/quick-action/`, bulk approve/cancel, delete approved/cancelled
+- [ ] Instagram: process-report flow (pick-date → process-report, 700-line template behaviour),
+  delete-except-last confirmation flow, ProcessedReport list
+- [ ] Users/TelegramProfiles: ban/unban, suspend 1h/6h/24h/7d actions; BotStartMessage singleton edit
+- [ ] Singletons: TelegramRequiredConfig, AboutUsConfig
+
+## Models → migrations (Wave 2, shipped in foundation migration)
+[x] users/sessions (scaffold) · home_buttons · global_payment_methods · user_payment_methods (unique user+method)
+[x] telegram_profiles (telegram_id unique, ban fields + index) · bot_start_messages
+[x] coins · price_tiers · receiver_accounts · orders (order_id unique `MIH-XXXXXXXXXX`, screenshot_hash/status/created_at indexes, coin+status composite)
+[x] order_payments · submission_sessions · session_columns (unique session+index) · session_pricing_tiers
+[x] submissions (target_date index) · submission_payments (unique submission+method) · submission_rows (is_ok index, row_data jsonb)
+[x] processed_reports · apk_links · work_methods · channel_links · social_links · telegram_required_configs · about_us_configs
+
+## Performance (structural, no unmeasured claims)
+mimalloc allocator (scaffold), release profile in artifact job, eager loading / prefetch
+equivalents for coin lists & history, deterministic pagination, preserved source indexes,
+gzip/zstd asset compression via framework, Tailwind v4 build (no CDN Tailwind at runtime —
+improvement over source, same visual theme).
+
+## Waves
+- Wave 1: survey + this PARITY + scaffold (laravel-rust 0.2.0, Postgres) + CI incl. artifact job. 
+- Wave 2: foundation migration (all tables above) + env/config + theme tokens.
+- Wave 3+: telegram_auth+middleware → home → coins+bot/webhook → instagram_work → payments → alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
+
+## Parity status
+- (a) Closable: all route/model/admin items above until checked.
+- (b) Live-proof only: real Telegram bot token/session + webhook registration, real Postgres hosting, Cloudflare tunnel verification session.
+- (c) Framework-blocked: none known yet.
