@@ -146,12 +146,12 @@ async fn process_report_marks_ok_and_prices(app: Application) {
     let response = app
         .post(format!("/admin/sessions/{}/report/", session.id))
         .acting_as(&admin)
-        .form([("target_date", &today.to_string())])
         .attach(
             "ok_file",
             laravel::http::client::Attachment::from_data("alice\ncarol\n".as_bytes().to_vec(), "ok.txt")
                 .mime("text/plain"),
         )
+        .form([("target_date", &today.to_string())])
         .await;
     response.assert_ok();
     assert!(
@@ -175,11 +175,11 @@ async fn process_report_marks_ok_and_prices(app: Application) {
     // Reprocessing with an empty list resets the marks (source behaviour).
     app.post(format!("/admin/sessions/{}/report/", session.id))
         .acting_as(&admin)
-        .form([("target_date", &today.to_string())])
         .attach(
             "ok_file",
             laravel::http::client::Attachment::from_data("nobody\n".as_bytes().to_vec(), "ok.txt").mime("text/plain"),
         )
+        .form([("target_date", &today.to_string())])
         .await
         .assert_ok();
     let reset = Submission::find(submission.id).await.expect("q").expect("submission");

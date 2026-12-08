@@ -115,12 +115,12 @@ async fn submit_dedups_and_links_payments(app: Application) {
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", "l2"], &["ALICE", "l3"]]);
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
-        .form([("id_count", "3"), ("saved_method_ids", &format!("[{}]", saved.id))])
         .attach(
             "excel_file",
             Attachment::from_data(bytes, "work.xlsx")
                 .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         )
+        .form([("id_count", "3"), ("saved_method_ids", &format!("[{}]", saved.id))])
         .await
         .assert_ok();
 
@@ -157,12 +157,12 @@ async fn submit_dedups_and_links_payments(app: Application) {
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", "l2"]]);
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
-        .form([("id_count", "2"), ("saved_method_ids", &format!("[{}]", saved.id))])
         .attach(
             "excel_file",
             Attachment::from_data(bytes, "work2.xlsx")
                 .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         )
+        .form([("id_count", "2"), ("saved_method_ids", &format!("[{}]", saved.id))])
         .await
         .assert_ok();
 
@@ -190,12 +190,12 @@ async fn row_errors_block_the_submission(app: Application) {
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", ""]]);
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
-        .form([("id_count", "2"), ("saved_method_ids", "[]")])
         .attach(
             "excel_file",
             Attachment::from_data(bytes, "work.xlsx")
                 .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         )
+        .form([("id_count", "2"), ("saved_method_ids", "[]")])
         .await
         .assert_ok();
 
@@ -209,8 +209,8 @@ async fn non_excel_upload_is_rejected(app: Application) {
 
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
-        .form([("id_count", "1"), ("saved_method_ids", "[]")])
         .attach("excel_file", Attachment::fake("notes.txt", 64))
+        .form([("id_count", "1"), ("saved_method_ids", "[]")])
         .await
         .assert_ok();
 
