@@ -174,7 +174,7 @@ async fn bot_admin_login_and_broadcast_flow(app: Application) {
     let _ = admin;
 
     // Bare /admin: instructions only, no session.
-    app.post("/api/telegram/webhook/")
+    app.post("/coins/telegram/webhook/")
         .body(webhook_message(999, "/admin").to_string())
         .header("content-type", "application/json")
         .await
@@ -182,7 +182,7 @@ async fn bot_admin_login_and_broadcast_flow(app: Application) {
     assert_eq!(BotAdminSession::query().count().await.expect("count"), 0);
 
     // Wrong password: still no session.
-    app.post("/api/telegram/webhook/")
+    app.post("/coins/telegram/webhook/")
         .body(webhook_message(999, "/admin boss@telegram.local wrong-pass").to_string())
         .header("content-type", "application/json")
         .await
@@ -190,7 +190,7 @@ async fn bot_admin_login_and_broadcast_flow(app: Application) {
     assert_eq!(BotAdminSession::query().count().await.expect("count"), 0);
 
     // Correct admin credentials: session opens.
-    app.post("/api/telegram/webhook/")
+    app.post("/coins/telegram/webhook/")
         .body(webhook_message(999, "/admin boss@telegram.local password-password").to_string())
         .header("content-type", "application/json")
         .await
@@ -198,7 +198,7 @@ async fn bot_admin_login_and_broadcast_flow(app: Application) {
     assert_eq!(BotAdminSession::query().count().await.expect("count"), 1);
 
     // /broadcast creates a pending broadcast awaiting confirmation.
-    app.post("/api/telegram/webhook/")
+    app.post("/coins/telegram/webhook/")
         .body(webhook_message(999, "/broadcast hello everyone").to_string())
         .header("content-type", "application/json")
         .await
@@ -212,7 +212,7 @@ async fn bot_admin_login_and_broadcast_flow(app: Application) {
 #[laravel::test]
 async fn broadcast_requires_admin_session_in_bot(app: Application) {
     let _http = client::fake();
-    app.post("/api/telegram/webhook/")
+    app.post("/coins/telegram/webhook/")
         .body(webhook_message(4242, "/broadcast sneaky").to_string())
         .header("content-type", "application/json")
         .await
@@ -222,6 +222,7 @@ async fn broadcast_requires_admin_session_in_bot(app: Application) {
 
 #[laravel::test]
 async fn web_admin_broadcast_compose_confirm_flow(app: Application) {
+    let _http = client::fake();
     let plain = make_user("plain2@telegram.local", false).await;
     app.get("/admin/broadcast/").acting_as(&plain).await.assert_forbidden();
 
@@ -244,6 +245,9 @@ async fn web_admin_broadcast_compose_confirm_flow(app: Application) {
         .await
         .assert_redirect();
 
+    // The test queue runs jobs inline, so the confirmed broadcast has
+    // already been delivered by the time the send POST returns.
     let queued = Broadcast::find(draft.id).await.expect("query").expect("broadcast");
-    assert_eq!(queued.status, Broadcast::STATUS_QUEUED);
+    assert_eq!(queued.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(queued.sent_count, 1);
 }
