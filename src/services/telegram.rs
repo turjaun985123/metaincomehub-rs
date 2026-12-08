@@ -484,7 +484,7 @@ pub fn escape_mdv2_preserve(text: &str) -> String {
         let after = &rest[start + 3..];
         match after.find("```") {
             Some(end) => {
-                segments.push((true, rest[..start + 3 + end + 3].to_string()));
+                segments.push((true, rest[start..start + 3 + end + 3].to_string()));
                 rest = &rest[start + 3 + end + 3..];
             }
             None => {
@@ -944,7 +944,7 @@ mod tests {
             coin_amount: 5500,
             total_amount: "275.00".to_string(),
             status: "pending".to_string(),
-            created_at: laravel::now().into(),
+            created_at: laravel::time::Timestamp::from_second(1_700_000_000).expect("ts"),
             payments: vec![("bKash".to_string(), "01700000000".to_string())],
         };
         let msg = build_order_message(&parts);
