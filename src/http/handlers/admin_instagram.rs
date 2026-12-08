@@ -831,7 +831,6 @@ pub async fn report_process(
                 sheet.write_string(row_num, ci as u16, value.clone()).expect("row");
             }
         }
-        row_num += 1;
     }
     for (ci, width) in widths.iter().enumerate() {
         sheet
