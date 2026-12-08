@@ -1,6 +1,7 @@
 import { router, usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
 
+import AdminNav from '../../components/AdminNav';
 import Layout from '../../components/Layout';
 
 interface BroadcastItem {
@@ -51,6 +52,7 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
                 <h1 className="mb-1 font-display text-2xl font-extrabold">
                     Broadcast <span style={{ color: 'var(--accent)' }}>#{broadcast.id}</span>
                 </h1>
+                <AdminNav current="/admin/broadcast/" />
                 <p className="mb-6 text-sm" style={{ color: 'var(--muted)' }}>
                     By {broadcast.sender} · {broadcast.created_at} · Status: {broadcast.status}
                     {active && ' · auto-refreshing'}

@@ -57,6 +57,21 @@ pub fn routes(route: &mut Router) {
     route.get("/admin/broadcast/", admin::broadcast_index);
     route.post("/admin/broadcast/", admin::broadcast_store);
     // Literal-ish order: {id} routes after the index/store pair.
+    route.get("/admin/", admin::dashboard);
+    route.get("/admin/orders/", admin::orders_index);
+    route.get("/admin/orders/{order_id}/", admin::order_show);
+    route.post("/admin/orders/bulk/", admin::orders_bulk);
+    route.post("/admin/coins/order/{order_id}/quick-action/", admin::order_quick_action);
+    route.get("/admin/coins/new/", admin::coin_create_form);
+    route.post("/admin/coins/new/", admin::coin_store);
+    route.get("/admin/coins/{id}/edit/", admin::coin_edit_form);
+    route.post("/admin/coins/{id}/edit/", admin::coin_update);
+    route.post("/admin/coins/{id}/delete/", admin::coin_delete);
+    route.post(
+        "/admin/coins/{id}/toggle-sender-token/",
+        admin::coin_toggle_sender_token,
+    );
+    route.post("/admin/coins/delete-orders/", admin::coins_delete_orders);
     route.get("/admin/broadcast/{id}/", admin::broadcast_show);
     route.post("/admin/broadcast/{id}/send/", admin::broadcast_send);
 

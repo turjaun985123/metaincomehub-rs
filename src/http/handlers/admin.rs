@@ -3,9 +3,10 @@
 //! Every handler requires an authenticated user with `is_admin`.
 
 use laravel::auth::Authenticated;
+use laravel::config::Section;
 use laravel::http::{Response, UploadedFile};
 use laravel::inertia::{self, Page, props};
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
@@ -248,4 +249,536 @@ pub async fn coin_json(user: Authenticated<User>, Params(id): Params<i64>) -> la
         .to_string(),
     )
     .with_header("content-type", "application/json"))
+}
+
+// ── Dashboard ────────────────────────────────────────────────────────
+
+/// Admin home: headline counts across the whole panel.
+pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let stats = json!({
+        "users": User::query().count().await?,
+        "profiles": TelegramProfile::query().count().await?,
+        "banned": TelegramProfile::query().filter(TelegramProfile::is_banned.eq(true)).count().await?,
+        "coins": Coin::query().count().await?,
+        "orders_pending": crate::models::Order::query()
+            .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_PENDING.to_string()))
+            .count().await?,
+        "orders_approved": crate::models::Order::query()
+            .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_APPROVED.to_string()))
+            .count().await?,
+        "orders_cancelled": crate::models::Order::query()
+            .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_CANCELLED.to_string()))
+            .count().await?,
+        "submissions": crate::models::Submission::query().count().await?,
+        "broadcasts": Broadcast::query().count().await?,
+    });
+    Ok(inertia::render("Admin/Dashboard", props! { stats }))
+}
+
+// ── Orders ───────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct AdminOrderView {
+    id: i64,
+    order_id: String,
+    coin_name: String,
+    username: String,
+    sender_token: String,
+    amount_k: String,
+    total_amount: String,
+    status: String,
+    created_at: String,
+    has_screenshot: bool,
+}
+
+async fn order_view(order: &crate::models::Order) -> AdminOrderView {
+    let coin = Coin::find(order.coin_id).await.ok().flatten();
+    let username = match order.user_id {
+        Some(uid) => TelegramProfile::query()
+            .filter(TelegramProfile::user_id.eq(uid))
+            .first()
+            .await
+            .ok()
+            .flatten()
+            .map(|p| p.display_name())
+            .unwrap_or_else(|| order.telegram_username.clone()),
+        None => order.telegram_username.clone(),
+    };
+    AdminOrderView {
+        id: order.id,
+        order_id: order.order_id.clone(),
+        coin_name: coin.map(|c| c.name).unwrap_or_default(),
+        username,
+        sender_token: order.sender_token.clone(),
+        amount_k: format!("{:.2}K", order.coin_amount as f64 / 1000.0),
+        total_amount: order.total_amount.to_string(),
+        status: order.status.clone(),
+        created_at: crate::services::telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
+        has_screenshot: !order.screenshot_telegram_file_id.is_empty() || !order.screenshot_url.is_empty(),
+    }
+}
+
+#[laravel::query]
+pub struct OrdersQuery {
+    pub status: Option<String>,
+    pub q: Option<String>,
+    pub page: Option<i64>,
+}
+
+/// Source OrderAdmin changelist: card list, status filter, search,
+/// 10 per page, newest first.
+pub async fn orders_index(user: Authenticated<User>, Query(query): Query<OrdersQuery>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let page = query.page.unwrap_or(1).max(1);
+    let per_page: i64 = 10;
+
+    let mut builder = crate::models::Order::query();
+    if let Some(status) = query.status.as_deref().filter(|s| !s.is_empty()) {
+        builder = builder.filter(crate::models::Order::status.eq(status.to_string()));
+    }
+    let mut all = builder.order_by(crate::models::Order::id.desc()).get().await?;
+    if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let needle = q.to_lowercase();
+        all.retain(|o| {
+            o.order_id.to_lowercase().contains(&needle)
+                || o.telegram_username.to_lowercase().contains(&needle)
+                || o.sender_token.to_lowercase().contains(&needle)
+        });
+    }
+    let total = all.len() as i64;
+    let pages = (total + per_page - 1) / per_page.max(1);
+    let slice: Vec<_> = all
+        .into_iter()
+        .skip(((page - 1) * per_page) as usize)
+        .take(per_page as usize)
+        .collect();
+    let mut views = Vec::with_capacity(slice.len());
+    for order in &slice {
+        views.push(order_view(order).await);
+    }
+
+    Ok(inertia::render(
+        "Admin/Orders",
+        props! {
+            orders => views,
+            total,
+            page,
+            pages,
+            status_filter => query.status.unwrap_or_default(),
+            q => query.q.unwrap_or_default(),
+        },
+    ))
+}
+
+/// Order detail with payments (source change form's order card).
+pub async fn order_show(user: Authenticated<User>, Params(order_id): Params<String>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let order = crate::models::Order::query()
+        .filter(crate::models::Order::order_id.eq(order_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let view = order_view(&order).await;
+    let payments = crate::models::OrderPayment::query()
+        .filter(crate::models::OrderPayment::order_id.eq(order.id))
+        .get()
+        .await?;
+    let globals = crate::models::GlobalPaymentMethod::query().get().await?;
+    let payment_views: Vec<serde_json::Value> = payments
+        .iter()
+        .map(|p| {
+            json!({
+                "method_name": globals.iter().find(|g| g.id == p.payment_method_id).map(|g| g.name.clone()).unwrap_or_default(),
+                "user_number": p.user_number,
+                "amount": p.amount.to_string(),
+            })
+        })
+        .collect();
+    let screenshot_url = if view.has_screenshot {
+        Some(format!("/coins/order/{}/screenshot/", order.order_id))
+    } else {
+        None
+    };
+    Ok(inertia::render(
+        "Admin/OrderDetail",
+        props! { order => view, payments => payment_views, screenshot_url },
+    ))
+}
+
+fn body_json(request: &Request) -> Option<serde_json::Value> {
+    let raw = request.content()?;
+    serde_json::from_slice(raw).ok()
+}
+
+fn admin_json(status: u16, body: serde_json::Value) -> Response {
+    Response::new(body.to_string())
+        .with_status(status)
+        .with_header("content-type", "application/json")
+}
+
+/// Source `order_quick_action` (coins/admin_views.py): POST JSON
+/// {action: approve|cancel} at /admin/coins/order/<order_id>/quick-action/.
+pub async fn order_quick_action(
+    user: Authenticated<User>,
+    telegram_config: Section<crate::config::services::Telegram>,
+    Params(order_id): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let Some(mut order) = crate::models::Order::query()
+        .filter(crate::models::Order::order_id.eq(order_id))
+        .first()
+        .await?
+    else {
+        return Ok(admin_json(404, json!({ "ok": false, "error": "Order not found" })));
+    };
+    let action = body_json(&request)
+        .and_then(|data| data["action"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let new_status = match action.as_str() {
+        "approve" => crate::models::Order::STATUS_APPROVED,
+        "cancel" => crate::models::Order::STATUS_CANCELLED,
+        _ => return Ok(admin_json(200, json!({ "ok": false, "error": "Unknown action" }))),
+    };
+    update!(order {
+        status: new_status.to_string(),
+    })
+    .await?;
+    let _ = crate::services::telegram::notify_order_status(telegram_config.bot_token(), &order).await;
+    Ok(admin_json(
+        200,
+        json!({ "ok": true, "new_status": new_status, "order_id": order.order_id }),
+    ))
+}
+
+/// Bulk approve/cancel for selected orders (source OrderAdmin actions);
+/// every transitioned order notifies its buyer.
+pub async fn orders_bulk(
+    user: Authenticated<User>,
+    telegram_config: Section<crate::config::services::Telegram>,
+    request: Request,
+) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let Some(data) = body_json(&request) else {
+        return Ok(admin_json(400, json!({ "ok": false, "error": "Invalid JSON" })));
+    };
+    let new_status = match data["action"].as_str() {
+        Some("approve") => crate::models::Order::STATUS_APPROVED,
+        Some("cancel") => crate::models::Order::STATUS_CANCELLED,
+        _ => return Ok(admin_json(200, json!({ "ok": false, "error": "Unknown action" }))),
+    };
+    let ids: Vec<i64> = data["order_ids"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|v| v.as_i64()).collect())
+        .unwrap_or_default();
+    let mut updated = 0;
+    for id in ids {
+        if let Some(mut order) = crate::models::Order::find(id).await? {
+            update!(order {
+                status: new_status.to_string(),
+            })
+            .await?;
+            let _ = crate::services::telegram::notify_order_status(telegram_config.bot_token(), &order).await;
+            updated += 1;
+        }
+    }
+    Ok(admin_json(200, json!({ "ok": true, "updated": updated })))
+}
+
+// ── Coins CRUD (with PriceTier / ReceiverAccount inlines) ────────────
+
+#[derive(Serialize)]
+struct TierFormView {
+    min_amount: i64,
+    max_amount: i64,
+    price_per_k: String,
+}
+
+#[derive(Serialize)]
+struct ReceiverFormView {
+    username: String,
+    note: String,
+}
+
+#[derive(Serialize)]
+struct CoinFormView {
+    id: Option<i64>,
+    name: String,
+    description: String,
+    is_active: bool,
+    order: i64,
+    require_sender_token: bool,
+    sender_token_label: String,
+    tiers: Vec<TierFormView>,
+    receivers: Vec<ReceiverFormView>,
+}
+
+async fn coin_form_view(coin: &Coin) -> laravel::Result<CoinFormView> {
+    let tiers = crate::models::PriceTier::query()
+        .filter(crate::models::PriceTier::coin_id.eq(coin.id))
+        .order_by(crate::models::PriceTier::min_amount.asc())
+        .get()
+        .await?;
+    let receivers = crate::models::ReceiverAccount::query()
+        .filter(crate::models::ReceiverAccount::coin_id.eq(coin.id))
+        .get()
+        .await?;
+    Ok(CoinFormView {
+        id: Some(coin.id),
+        name: coin.name.clone(),
+        description: coin.description.clone(),
+        is_active: coin.is_active,
+        order: coin.order,
+        require_sender_token: coin.require_sender_token,
+        sender_token_label: coin.sender_token_label.clone(),
+        tiers: tiers
+            .iter()
+            .map(|t| TierFormView {
+                min_amount: t.min_amount,
+                max_amount: t.max_amount,
+                price_per_k: t.price_per_k.to_string(),
+            })
+            .collect(),
+        receivers: receivers
+            .iter()
+            .map(|r| ReceiverFormView {
+                username: r.username.clone(),
+                note: r.note.clone(),
+            })
+            .collect(),
+    })
+}
+
+pub async fn coin_create_form(user: Authenticated<User>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let view = CoinFormView {
+        id: None,
+        name: String::new(),
+        description: String::new(),
+        is_active: true,
+        order: 0,
+        require_sender_token: false,
+        sender_token_label: "Sender Username / Coupon Code".to_string(),
+        tiers: vec![],
+        receivers: vec![],
+    };
+    Ok(inertia::render("Admin/CoinEdit", props! { coin => view }))
+}
+
+pub async fn coin_edit_form(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let view = coin_form_view(&coin).await?;
+    Ok(inertia::render("Admin/CoinEdit", props! { coin => view }))
+}
+
+#[laravel::input]
+pub struct CoinFormInput {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub is_active: Option<String>,
+    pub order: Option<String>,
+    pub require_sender_token: Option<String>,
+    pub sender_token_label: Option<String>,
+    pub tiers_json: Option<String>,
+    pub receivers_json: Option<String>,
+}
+
+async fn save_coin_children(coin_id: i64, input: &CoinFormInput) -> laravel::Result<()> {
+    // Replace tiers + receivers wholesale (inline-editing semantics).
+    for tier in crate::models::PriceTier::query()
+        .filter(crate::models::PriceTier::coin_id.eq(coin_id))
+        .get()
+        .await?
+    {
+        tier.delete().await?;
+    }
+    for receiver in crate::models::ReceiverAccount::query()
+        .filter(crate::models::ReceiverAccount::coin_id.eq(coin_id))
+        .get()
+        .await?
+    {
+        receiver.delete().await?;
+    }
+    if let Some(raw) = input.tiers_json.as_deref().filter(|s| !s.trim().is_empty()) {
+        let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+        for tier in tiers {
+            let price: laravel::numeric::Decimal = tier["price_per_k"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_default();
+            create!(crate::models::PriceTier {
+                coin_id,
+                min_amount: tier["min_amount"].as_i64().unwrap_or(0),
+                max_amount: tier["max_amount"].as_i64().unwrap_or(0),
+                price_per_k: price,
+            })
+            .await?;
+        }
+    }
+    if let Some(raw) = input.receivers_json.as_deref().filter(|s| !s.trim().is_empty()) {
+        let receivers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+        for receiver in receivers {
+            create!(crate::models::ReceiverAccount {
+                coin_id,
+                username: receiver["username"].as_str().unwrap_or_default().to_string(),
+                note: receiver["note"].as_str().unwrap_or_default().to_string(),
+            })
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn coin_store(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let input: CoinFormInput = request.parse()?;
+    let name = input.name.clone().unwrap_or_default().trim().to_string();
+    if name.is_empty() {
+        inertia::flash("error", "Coin name is required.")?;
+        return Ok(Redirect::to("/admin/coins/new/").into_response());
+    }
+    let coin = create!(Coin {
+        name,
+        description: input.description.clone().unwrap_or_default(),
+        is_active: input.is_active.as_deref() == Some("true"),
+        order: input.order.as_deref().and_then(|v| v.parse().ok()).unwrap_or(0),
+        require_sender_token: input.require_sender_token.as_deref() == Some("true"),
+        sender_token_label: input
+            .sender_token_label
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Sender Username / Coupon Code".to_string()),
+    })
+    .await?;
+    save_coin_children(coin.id, &input).await?;
+    inertia::flash("status", "Coin created.")?;
+    Ok(Redirect::to("/admin/coins/").into_response())
+}
+
+pub async fn coin_update(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let input: CoinFormInput = request.parse()?;
+    let name = input.name.clone().unwrap_or_default().trim().to_string();
+    if name.is_empty() {
+        inertia::flash("error", "Coin name is required.")?;
+        return Ok(Redirect::to(format!("/admin/coins/{id}/edit/")).into_response());
+    }
+    update!(coin {
+        name,
+        description: input.description.clone().unwrap_or_default(),
+        is_active: input.is_active.as_deref() == Some("true"),
+        order: input.order.as_deref().and_then(|v| v.parse().ok()).unwrap_or(0),
+        require_sender_token: input.require_sender_token.as_deref() == Some("true"),
+        sender_token_label: input
+            .sender_token_label
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Sender Username / Coupon Code".to_string()),
+    })
+    .await?;
+    save_coin_children(id, &input).await?;
+    inertia::flash("status", "Coin updated.")?;
+    Ok(Redirect::to("/admin/coins/").into_response())
+}
+
+/// Delete a coin and, mirroring Django's CASCADE, its tiers, receivers,
+/// orders and order payments.
+pub async fn coin_delete(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let orders = crate::models::Order::query()
+        .filter(crate::models::Order::coin_id.eq(id))
+        .get()
+        .await?;
+    for order in &orders {
+        for payment in crate::models::OrderPayment::query()
+            .filter(crate::models::OrderPayment::order_id.eq(order.id))
+            .get()
+            .await?
+        {
+            payment.delete().await?;
+        }
+        order.delete().await?;
+    }
+    save_coin_children(
+        id,
+        &CoinFormInput {
+            name: None,
+            description: None,
+            is_active: None,
+            order: None,
+            require_sender_token: None,
+            sender_token_label: None,
+            tiers_json: None,
+            receivers_json: None,
+        },
+    )
+    .await?;
+    coin.delete().await?;
+    inertia::flash("status", "Coin deleted.")?;
+    Ok(Redirect::to("/admin/coins/").into_response())
+}
+
+/// Source toggle-sender-token AJAX view: POST → {ok, value, label}.
+pub async fn coin_toggle_sender_token(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let value = !coin.require_sender_token;
+    let label = if coin.sender_token_label.is_empty() {
+        "Sender Token".to_string()
+    } else {
+        coin.sender_token_label.clone()
+    };
+    update!(coin {
+        require_sender_token: value
+    })
+    .await?;
+    Ok(admin_json(200, json!({ "ok": true, "value": value, "label": label })))
+}
+
+/// Source CoinAdmin bulk actions: delete every approved (or cancelled)
+/// order of the selected coins.
+pub async fn coins_delete_orders(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let Some(data) = body_json(&request) else {
+        return Ok(admin_json(400, json!({ "ok": false, "error": "Invalid JSON" })));
+    };
+    let status = match data["status"].as_str() {
+        Some(s @ ("approved" | "cancelled")) => s.to_string(),
+        _ => return Ok(admin_json(200, json!({ "ok": false, "error": "Unknown status" }))),
+    };
+    let coin_ids: Vec<i64> = data["coin_ids"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|v| v.as_i64()).collect())
+        .unwrap_or_default();
+    let mut deleted = 0;
+    for coin_id in &coin_ids {
+        let orders = crate::models::Order::query()
+            .filter(crate::models::Order::coin_id.eq(*coin_id))
+            .filter(crate::models::Order::status.eq(status.clone()))
+            .get()
+            .await?;
+        for order in &orders {
+            for payment in crate::models::OrderPayment::query()
+                .filter(crate::models::OrderPayment::order_id.eq(order.id))
+                .get()
+                .await?
+            {
+                payment.delete().await?;
+            }
+            order.delete().await?;
+            deleted += 1;
+        }
+    }
+    Ok(admin_json(
+        200,
+        json!({ "ok": true, "deleted": deleted, "coins": coin_ids.len() }),
+    ))
 }

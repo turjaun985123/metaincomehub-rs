@@ -591,10 +591,13 @@ pub async fn screenshot_proxy(
 ) -> laravel::Result<Response> {
     let order = Order::query()
         .filter(Order::order_id.eq(order_id))
-        .filter(Order::user_id.eq(user.id as i64))
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    // Own orders only — plus admins, who review screenshots in the panel.
+    if order.user_id != Some(user.id as i64) && !user.is_admin {
+        return Err(laravel::abort(404));
+    }
     if order.screenshot_telegram_file_id.is_empty() {
         return Err(laravel::abort(404));
     }

@@ -325,6 +325,59 @@ pub async fn send_excel_to_group(
         .await;
 }
 
+/// Load an order's relations and send the buyer their status
+/// notification (source `send_order_status_notification(order)` as used
+/// by the admin quick-action and bulk actions).
+pub async fn notify_order_status(bot_token: &str, order: &crate::models::Order) -> laravel::Result<()> {
+    use crate::models::{Coin, GlobalPaymentMethod, OrderPayment, TelegramProfile};
+
+    let coin = Coin::find(order.coin_id).await?;
+    let payments = OrderPayment::query()
+        .filter(OrderPayment::order_id.eq(order.id))
+        .get()
+        .await?;
+    let globals = GlobalPaymentMethod::query().get().await?;
+    let profile = match order.user_id {
+        Some(uid) => {
+            TelegramProfile::query()
+                .filter(TelegramProfile::user_id.eq(uid))
+                .first()
+                .await?
+        }
+        None => None,
+    };
+    let (coin_name, sender_token_label) = match &coin {
+        Some(coin) => (coin.name.clone(), coin.sender_token_label.clone()),
+        None => (String::new(), String::new()),
+    };
+    let parts = OrderMessageParts {
+        order_id: order.order_id.clone(),
+        telegram_username: order.telegram_username.clone(),
+        user_telegram_id: profile.as_ref().map(|p| p.telegram_id),
+        coin_name,
+        sender_token: order.sender_token.clone(),
+        sender_token_label,
+        coin_amount: order.coin_amount,
+        total_amount: order.total_amount.to_string(),
+        status: order.status.clone(),
+        created_at: order.created_at,
+        payments: payments
+            .iter()
+            .map(|p| {
+                (
+                    globals
+                        .iter()
+                        .find(|g| g.id == p.payment_method_id)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_default(),
+                    p.user_number.clone(),
+                )
+            })
+            .collect(),
+    };
+    send_order_status_notification(bot_token, profile.as_ref().map(|p| p.telegram_id), &parts).await
+}
+
 pub async fn answer_callback(bot_token: &str, callback_id: &str, text: &str) -> laravel::Result<()> {
     let _ = bot_api(
         bot_token,

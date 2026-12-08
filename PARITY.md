@@ -111,7 +111,15 @@ improvement over source, same visual theme).
 - Wave 5: instagram_work (sessions, Excel submit + dedup + payments, used-methods, Telegram Excel forward) — shipped with Wave 4/broadcast fixes.
 - Wave 6: payments (settings page + all 7 JSON APIs with the source's exact error strings and
   batch semantics) — shipped with the Wave 5 fix round.
-- Wave 7+: alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
+- Wave 7: alllinks (hub + work methods + APKs + channels + about-us + thumbnail proxy) — shipped
+  with the Wave 6 fix round.
+- Wave 8a: custom admin part 1 — dashboard, order card list (filter/search/10-per-page) +
+  detail, quick-action endpoint at the source URL with the source JSON contract, bulk
+  approve/cancel with buyer notifications, coin CRUD with price-tier/receiver inlines,
+  toggle-sender-token, delete approved/cancelled orders per coin, coin photos (Wave 4.5).
+- Wave 8b: custom admin part 2 — sessions/submissions (download + process report +
+  delete-except-last), users/profiles ban/suspend, singleton configs + remaining CRUDs.
+  Then the theme fidelity pass. Gaps roll forward without asking.
 
 ## Live-only features (post-zip updates — same-to-same requirements)
 

@@ -1,0 +1,175 @@
+use laravel::http::client;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+use metaincomehub_rs::models::{Coin, Order, PriceTier, User};
+
+async fn make_user(email: &str, is_admin: bool) -> User {
+    create!(User {
+        name: "Person",
+        email: email.to_string(),
+        password: "password-password",
+        is_admin,
+    })
+    .await
+    .expect("user")
+}
+
+async fn make_order(coin: &Coin, order_id: &str, status: &str) -> Order {
+    create!(Order {
+        order_id: order_id.to_string(),
+        coin_id: coin.id,
+        telegram_username: "@buyer",
+        coin_amount: 5000,
+        total_amount: "250.00",
+        status: status.to_string(),
+    })
+    .await
+    .expect("order")
+}
+
+async fn make_coin() -> Coin {
+    create!(Coin {
+        name: "AdminCoin",
+        description: "",
+        is_active: true,
+        order: 1,
+    })
+    .await
+    .expect("coin")
+}
+
+#[laravel::test]
+async fn dashboard_requires_admin(app: Application) {
+    let plain = make_user("dash-plain@telegram.local", false).await;
+    app.get("/admin/").acting_as(&plain).await.assert_forbidden();
+    let admin = make_user("dash-admin@telegram.local", true).await;
+    app.get("/admin/").acting_as(&admin).await.assert_ok();
+}
+
+#[laravel::test]
+async fn quick_action_approves_and_validates(app: Application) {
+    let _http = client::fake();
+    let admin = make_user("qa-admin@telegram.local", true).await;
+    let coin = make_coin().await;
+    let order = make_order(&coin, "MIH-QA0001", "pending").await;
+    let _ = order;
+
+    // Unknown action -> source contract: 200 {ok:false}.
+    app.post("/admin/coins/order/MIH-QA0001/quick-action/")
+        .acting_as(&admin)
+        .json(json!({ "action": "explode" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": false, "error": "Unknown action" }));
+
+    // Missing order -> 404 {ok:false}.
+    app.post("/admin/coins/order/MIH-NOPE/quick-action/")
+        .acting_as(&admin)
+        .json(json!({ "action": "approve" }))
+        .await
+        .assert_status(404)
+        .assert_json(json!({ "ok": false, "error": "Order not found" }));
+
+    app.post("/admin/coins/order/MIH-QA0001/quick-action/")
+        .acting_as(&admin)
+        .json(json!({ "action": "approve" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true, "new_status": "approved", "order_id": "MIH-QA0001" }));
+
+    let after = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(after.status, "approved");
+}
+
+#[laravel::test]
+async fn bulk_action_transitions_selected_orders(app: Application) {
+    let _http = client::fake();
+    let admin = make_user("bulk-admin@telegram.local", true).await;
+    let coin = make_coin().await;
+    let first = make_order(&coin, "MIH-BULK01", "pending").await;
+    let second = make_order(&coin, "MIH-BULK02", "pending").await;
+
+    app.post("/admin/orders/bulk/")
+        .acting_as(&admin)
+        .json(json!({ "action": "cancel", "order_ids": [first.id, second.id] }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true, "updated": 2 }));
+
+    let statuses: Vec<String> = Order::query()
+        .order_by(Order::id.asc())
+        .get()
+        .await
+        .expect("orders")
+        .iter()
+        .map(|o| o.status.clone())
+        .collect();
+    assert_eq!(statuses, vec!["cancelled".to_string(), "cancelled".to_string()]);
+}
+
+#[laravel::test]
+async fn coin_crud_with_inlines_and_toggle(app: Application) {
+    let admin = make_user("coin-admin@telegram.local", true).await;
+
+    app.post("/admin/coins/new/")
+        .acting_as(&admin)
+        .form([
+            ("name", "CrudCoin"),
+            ("description", "desc"),
+            ("is_active", "true"),
+            ("order", "3"),
+            ("require_sender_token", "false"),
+            ("sender_token_label", "Coupon"),
+            (
+                "tiers_json",
+                r#"[{"min_amount":1000,"max_amount":10000,"price_per_k":"50.00"}]"#,
+            ),
+            ("receivers_json", r#"[{"username":"@recv","note":"main"}]"#),
+        ])
+        .await
+        .assert_redirect_to("/admin/coins/");
+
+    let coin = Coin::query().first().await.expect("query").expect("coin");
+    assert_eq!(coin.name, "CrudCoin");
+    let tiers = PriceTier::query()
+        .filter(PriceTier::coin_id.eq(coin.id))
+        .get()
+        .await
+        .expect("tiers");
+    assert_eq!(tiers.len(), 1);
+    assert_eq!(tiers[0].price_per_k.to_string(), "50.00");
+
+    // Toggle sender token flips the flag and reports the label.
+    app.post(&format!("/admin/coins/{}/toggle-sender-token/", coin.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true, "value": true, "label": "Coupon" }));
+
+    // Delete removes the coin (and cascades like Django).
+    app.post(&format!("/admin/coins/{}/delete/", coin.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/admin/coins/");
+    assert_eq!(Coin::query().count().await.expect("count"), 0);
+    assert_eq!(PriceTier::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
+async fn orders_list_and_detail_render(app: Application) {
+    let admin = make_user("list-admin@telegram.local", true).await;
+    let coin = make_coin().await;
+    make_order(&coin, "MIH-LIST01", "pending").await;
+    app.get("/admin/orders/").acting_as(&admin).await.assert_ok();
+    app.get("/admin/orders/?status=pending")
+        .acting_as(&admin)
+        .await
+        .assert_ok();
+    app.get("/admin/orders/MIH-LIST01/").acting_as(&admin).await.assert_ok();
+    app.get("/admin/orders/MIH-MISSING/")
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
+}

@@ -1,7 +1,13 @@
-import { router, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
+import AdminNav from '../../components/AdminNav';
 import Layout from '../../components/Layout';
+
+function xsrfToken(): string {
+    const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
 
 interface AdminCoin {
     id: number;
@@ -37,8 +43,18 @@ export default function AdminCoins({ coins }: Props) {
         <Layout>
             <div className="mx-auto max-w-[760px] py-8">
                 <h1 className="mb-1 font-display text-2xl font-extrabold">
-                    Admin · <span style={{ color: 'var(--accent)' }}>Coin Photos</span>
+                    Admin · <span style={{ color: 'var(--accent)' }}>Coins</span>
                 </h1>
+                <AdminNav current="/admin/coins/" />
+                <div className="mb-5">
+                    <Link
+                        href="/admin/coins/new/"
+                        className="inline-block rounded-[10px] px-4 py-2 font-display text-sm font-bold"
+                        style={{ background: 'var(--accent)', color: '#0a0e17' }}
+                    >
+                        + New Coin
+                    </Link>
+                </div>
                 <p className="mb-6 text-sm" style={{ color: 'var(--muted)' }}>
                     Upload a custom photo per coin. It appears in the coin&apos;s icon slot on the store cards; coins
                     without a photo keep the default coin icon. Images only, up to 5 MB.
@@ -123,6 +139,52 @@ export default function AdminCoins({ coins }: Props) {
                                 }}
                             >
                                 {coin.image_url ? 'Replace' : 'Upload'}
+                            </button>
+                            <Link
+                                href={`/admin/coins/${coin.id}/edit/`}
+                                className="rounded-[10px] px-4 py-2 text-sm font-semibold"
+                                style={{
+                                    background: 'rgba(255,255,255,0.05)',
+                                    border: '1px solid var(--border)',
+                                    color: 'var(--fg)',
+                                }}
+                            >
+                                Edit
+                            </Link>
+                            <button
+                                type="button"
+                                title="Toggle sender token requirement"
+                                onClick={async () => {
+                                    await fetch(`/admin/coins/${coin.id}/toggle-sender-token/`, {
+                                        method: 'POST',
+                                        credentials: 'same-origin',
+                                        headers: { 'X-XSRF-TOKEN': xsrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
+                                    });
+                                }}
+                                className="rounded-[10px] px-3 py-2 text-sm font-semibold"
+                                style={{
+                                    background: 'rgba(139,92,246,0.12)',
+                                    border: '1px solid rgba(139,92,246,0.35)',
+                                    color: '#a78bfa',
+                                }}
+                            >
+                                Token
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (window.confirm(`Delete coin "${coin.name}" and its orders?`)) {
+                                        router.post(`/admin/coins/${coin.id}/delete/`);
+                                    }
+                                }}
+                                className="rounded-[10px] px-3 py-2 text-sm font-semibold"
+                                style={{
+                                    background: 'rgba(239,68,68,0.1)',
+                                    border: '1px solid rgba(239,68,68,0.3)',
+                                    color: '#f87171',
+                                }}
+                            >
+                                <i className="fas fa-trash" />
                             </button>
                             {coin.image_url && (
                                 <button

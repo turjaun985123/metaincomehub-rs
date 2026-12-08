@@ -1,6 +1,7 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import AdminNav from '../../components/AdminNav';
 import Layout from '../../components/Layout';
 
 interface BroadcastItem {
@@ -37,6 +38,7 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
                 <h1 className="mb-1 font-display text-2xl font-extrabold">
                     Admin · <span style={{ color: 'var(--accent)' }}>Broadcast</span>
                 </h1>
+                <AdminNav current="/admin/broadcast/" />
                 <p className="mb-6 text-sm" style={{ color: 'var(--muted)' }}>
                     Send a message to every user who started the bot. Banned and blocked users are excluded. Sending is
                     queued and rate-limited to Telegram&apos;s limits, and resumes automatically if interrupted.

@@ -326,14 +326,24 @@ pub async fn api_used_methods(user: Authenticated<User>) -> laravel::Result<Resp
         }
     }
 
-    let tz = laravel::now().time_zone().clone();
+    // "Today" in the app timezone, as a [start, end) timestamp range.
+    let now = laravel::now();
+    let tz = now.time_zone().clone();
+    let day_start: laravel::time::Timestamp = today.at(0, 0, 0, 0).to_zoned(tz.clone()).expect("day start").into();
+    let day_end: laravel::time::Timestamp = today
+        .tomorrow()
+        .unwrap_or(today)
+        .at(0, 0, 0, 0)
+        .to_zoned(tz)
+        .expect("day end")
+        .into();
     let orders = Order::query()
         .filter(Order::user_id.eq(user_id))
         .filter(Order::status.eq(Order::STATUS_PENDING.to_string()))
         .get()
         .await?;
     for order in &orders {
-        if order.created_at.to_zoned(tz.clone()).date() != today {
+        if order.created_at < day_start || order.created_at >= day_end {
             continue;
         }
         let payments = OrderPayment::query()
