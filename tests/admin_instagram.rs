@@ -4,7 +4,7 @@ use laravel::testing::prelude::*;
 use laravel::time::civil::Time;
 use serde_json::json;
 
-use metaincomehub_rs::models::{
+use app::models::{
     GlobalPaymentMethod, ProcessedReport, SessionColumn, SessionPricingTier, Submission, SubmissionLine,
     SubmissionPayment, SubmissionSession, TelegramProfile, User,
 };

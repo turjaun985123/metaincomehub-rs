@@ -3,7 +3,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil::Time;
 
-use metaincomehub_rs::models::{
+use app::models::{
     GlobalPaymentMethod, SessionColumn, Submission, SubmissionLine, SubmissionPayment, SubmissionSession,
     TelegramProfile, User, UserPaymentMethod,
 };

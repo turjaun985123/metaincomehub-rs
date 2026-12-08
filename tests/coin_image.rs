@@ -2,7 +2,7 @@ use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use metaincomehub_rs::models::{Coin, User};
+use app::models::{Coin, User};
 
 async fn make_user(email: &str, is_admin: bool) -> User {
     create!(User {

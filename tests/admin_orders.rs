@@ -3,7 +3,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use metaincomehub_rs::models::{Coin, Order, PriceTier, User};
+use app::models::{Coin, Order, PriceTier, User};
 
 async fn make_user(email: &str, is_admin: bool) -> User {
     create!(User {

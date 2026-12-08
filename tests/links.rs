@@ -2,7 +2,7 @@ use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use metaincomehub_rs::models::{ApkLink, ChannelLink, User, WorkMethod};
+use app::models::{ApkLink, ChannelLink, User, WorkMethod};
 
 async fn make_user(email: &str) -> User {
     create!(User {

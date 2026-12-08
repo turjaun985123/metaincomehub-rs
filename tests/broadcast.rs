@@ -3,8 +3,8 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use metaincomehub_rs::models::{BotAdminSession, Broadcast, BroadcastDelivery, TelegramProfile, User};
-use metaincomehub_rs::services::broadcast;
+use app::models::{BotAdminSession, Broadcast, BroadcastDelivery, TelegramProfile, User};
+use app::services::broadcast;
 
 async fn make_user(email: &str, is_admin: bool) -> User {
     create!(User {

@@ -2,7 +2,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use metaincomehub_rs::models::{GlobalPaymentMethod, User, UserPaymentMethod};
+use app::models::{GlobalPaymentMethod, User, UserPaymentMethod};
 
 async fn make_user(email: &str) -> User {
     create!(User {

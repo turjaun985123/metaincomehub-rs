@@ -1,8 +1,8 @@
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use metaincomehub_rs::http::handlers::coins::{mask_number, mask_username};
-use metaincomehub_rs::models::{Coin, PriceTier, User};
+use app::http::handlers::coins::{mask_number, mask_username};
+use app::models::{Coin, PriceTier, User};
 
 async fn make_user(app: &Application) -> User {
     let _ = app;
