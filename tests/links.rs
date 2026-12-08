@@ -54,7 +54,7 @@ async fn thumbnail_proxy_streams_from_telegram(app: Application) {
     .expect("method");
 
     // No bot token configured in tests -> 404 like the source.
-    app.get(&format!("/all-links/work-methods/{}/thumbnail/", method.id))
+    app.get(format!("/all-links/work-methods/{}/thumbnail/", method.id))
         .await
         .assert_not_found();
 }
@@ -95,7 +95,7 @@ async fn thumbnail_proxy_404s_without_file_id(app: Application) {
     .await
     .expect("method");
     let _http = client::fake();
-    app.get(&format!("/all-links/work-methods/{}/thumbnail/", method.id))
+    app.get(format!("/all-links/work-methods/{}/thumbnail/", method.id))
         .await
         .assert_not_found();
 }

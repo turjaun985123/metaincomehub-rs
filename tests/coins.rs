@@ -51,7 +51,7 @@ async fn coins_home_renders_for_users(app: Application) {
 async fn calculate_price_uses_the_matching_tier(app: Application) {
     let user = make_user(&app).await;
     let (coin, _tier) = make_coin_with_tier().await;
-    app.get(&format!("/coins/api/calculate/?coin_id={}&amount=5000", coin.id))
+    app.get(format!("/coins/api/calculate/?coin_id={}&amount=5000", coin.id))
         .acting_as(&user)
         .await
         .assert_ok()
@@ -62,7 +62,7 @@ async fn calculate_price_uses_the_matching_tier(app: Application) {
 async fn calculate_price_rejects_out_of_range_amounts(app: Application) {
     let user = make_user(&app).await;
     let (coin, _tier) = make_coin_with_tier().await;
-    app.get(&format!("/coins/api/calculate/?coin_id={}&amount=99999", coin.id))
+    app.get(format!("/coins/api/calculate/?coin_id={}&amount=99999", coin.id))
         .acting_as(&user)
         .await
         .assert_status(400)

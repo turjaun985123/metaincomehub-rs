@@ -142,14 +142,14 @@ async fn coin_crud_with_inlines_and_toggle(app: Application) {
     assert_eq!(tiers[0].price_per_k.to_string(), "50.00");
 
     // Toggle sender token flips the flag and reports the label.
-    app.post(&format!("/admin/coins/{}/toggle-sender-token/", coin.id))
+    app.post(format!("/admin/coins/{}/toggle-sender-token/", coin.id))
         .acting_as(&admin)
         .await
         .assert_ok()
         .assert_json(json!({ "ok": true, "value": true, "label": "Coupon" }));
 
     // Delete removes the coin (and cascades like Django).
-    app.post(&format!("/admin/coins/{}/delete/", coin.id))
+    app.post(format!("/admin/coins/{}/delete/", coin.id))
         .acting_as(&admin)
         .await
         .assert_redirect_to("/admin/coins/");

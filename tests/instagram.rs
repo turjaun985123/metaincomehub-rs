@@ -82,7 +82,7 @@ async fn home_lists_only_open_sessions(app: Application) {
 async fn closed_session_shows_closed_page(app: Application) {
     let (user, _) = make_user("ig-closed@telegram.local").await;
     let session = make_session(false).await;
-    app.get(&format!("/instagram-work/submit/{}/", session.id))
+    app.get(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
         .await
         .assert_ok();
@@ -113,7 +113,7 @@ async fn submit_dedups_and_links_payments(app: Application) {
 
     // alice + bob are new; ALICE duplicates alice within the same file.
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", "l2"], &["ALICE", "l3"]]);
-    app.post(&format!("/instagram-work/submit/{}/", session.id))
+    app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
         .form([("id_count", "3"), ("saved_method_ids", &format!("[{}]", saved.id))])
         .attach(
@@ -146,7 +146,7 @@ async fn submit_dedups_and_links_payments(app: Application) {
     assert_eq!(payments[0].payment_number, "01700000000");
 
     // The used-methods endpoint now reports the global method as used.
-    app.get(&format!("/instagram-work/submit/{}/used-methods/", session.id))
+    app.get(format!("/instagram-work/submit/{}/used-methods/", session.id))
         .acting_as(&user)
         .await
         .assert_ok()
@@ -155,7 +155,7 @@ async fn submit_dedups_and_links_payments(app: Application) {
     // Resubmitting the same usernames: everything duplicates, and the
     // already-used payment method is not linked again.
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", "l2"]]);
-    app.post(&format!("/instagram-work/submit/{}/", session.id))
+    app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
         .form([("id_count", "2"), ("saved_method_ids", &format!("[{}]", saved.id))])
         .attach(
@@ -188,7 +188,7 @@ async fn row_errors_block_the_submission(app: Application) {
 
     // Second row misses the required Link column value.
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", ""]]);
-    app.post(&format!("/instagram-work/submit/{}/", session.id))
+    app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
         .form([("id_count", "2"), ("saved_method_ids", "[]")])
         .attach(
@@ -207,7 +207,7 @@ async fn non_excel_upload_is_rejected(app: Application) {
     let (user, _) = make_user("ig-badfile@telegram.local").await;
     let session = make_session(true).await;
 
-    app.post(&format!("/instagram-work/submit/{}/", session.id))
+    app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
         .form([("id_count", "1"), ("saved_method_ids", "[]")])
         .attach("excel_file", Attachment::fake("notes.txt", 64))

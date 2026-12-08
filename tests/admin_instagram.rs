@@ -81,7 +81,7 @@ async fn make_submission(session: &SubmissionSession, user: &User, username: &st
 async fn session_toggle_flips_active(app: Application) {
     let admin = make_user("tog-admin@telegram.local", true).await;
     let session = make_session().await;
-    app.post(&format!("/admin/sessions/{}/toggle/", session.id))
+    app.post(format!("/admin/sessions/{}/toggle/", session.id))
         .acting_as(&admin)
         .await
         .assert_redirect_to("/admin/sessions/");
@@ -98,7 +98,7 @@ async fn download_workbook_for_date(app: Application) {
 
     let today = laravel::now().date();
     let response = app
-        .get(&format!("/admin/sessions/{}/download/?date={today}", session.id))
+        .get(format!("/admin/sessions/{}/download/?date={today}", session.id))
         .acting_as(&admin)
         .await;
     response.assert_ok();
@@ -144,7 +144,7 @@ async fn process_report_marks_ok_and_prices(app: Application) {
     // OK list: alice + carol (bob not approved).
     let today = laravel::now().date();
     let response = app
-        .post(&format!("/admin/sessions/{}/report/", session.id))
+        .post(format!("/admin/sessions/{}/report/", session.id))
         .acting_as(&admin)
         .form([("target_date", &today.to_string())])
         .attach(
@@ -173,7 +173,7 @@ async fn process_report_marks_ok_and_prices(app: Application) {
     assert_eq!(ok_lines, 2);
 
     // Reprocessing with an empty list resets the marks (source behaviour).
-    app.post(&format!("/admin/sessions/{}/report/", session.id))
+    app.post(format!("/admin/sessions/{}/report/", session.id))
         .acting_as(&admin)
         .form([("target_date", &today.to_string())])
         .attach(
