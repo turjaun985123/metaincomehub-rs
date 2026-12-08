@@ -75,7 +75,12 @@ async fn home_lists_only_open_sessions(app: Application) {
     let (user, _) = make_user("ig-home@telegram.local").await;
     make_session(true).await;
     make_session(false).await;
-    app.get("/instagram-work/").acting_as(&user).await.assert_ok();
+    app.get("/instagram-work/")
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_ok();
 }
 
 #[laravel::test]
@@ -84,6 +89,8 @@ async fn closed_session_shows_closed_page(app: Application) {
     let session = make_session(false).await;
     app.get(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .await
         .assert_ok();
     let count = Submission::query().count().await.expect("count");
@@ -115,6 +122,8 @@ async fn submit_dedups_and_links_payments(app: Application) {
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", "l2"], &["ALICE", "l3"]]);
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .attach(
             "excel_file",
             Attachment::from_data(bytes, "work.xlsx")
@@ -148,6 +157,8 @@ async fn submit_dedups_and_links_payments(app: Application) {
     // The used-methods endpoint now reports the global method as used.
     app.get(format!("/instagram-work/submit/{}/used-methods/", session.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .await
         .assert_ok()
         .assert_json(json!({ "used_method_ids": [global.id] }));
@@ -157,6 +168,8 @@ async fn submit_dedups_and_links_payments(app: Application) {
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", "l2"]]);
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .attach(
             "excel_file",
             Attachment::from_data(bytes, "work2.xlsx")
@@ -190,6 +203,8 @@ async fn row_errors_block_the_submission(app: Application) {
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", ""]]);
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .attach(
             "excel_file",
             Attachment::from_data(bytes, "work.xlsx")
@@ -209,6 +224,8 @@ async fn non_excel_upload_is_rejected(app: Application) {
 
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .attach("excel_file", Attachment::fake("notes.txt", 64))
         .form([("id_count", "1"), ("saved_method_ids", "[]")])
         .await
