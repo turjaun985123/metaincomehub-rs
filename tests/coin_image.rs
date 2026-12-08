@@ -37,7 +37,7 @@ async fn admin_can_upload_a_coin_photo_and_the_card_uses_it(app: Application) {
     let admin = make_user("admin@telegram.local", true).await;
     let coin = make_coin().await;
 
-    app.post(&format!("/admin/coins/{}/image/", coin.id))
+    app.post(format!("/admin/coins/{}/image/", coin.id))
         .acting_as(&admin)
         .attach("image", Attachment::fake_image("coin.png", 96, 96))
         .await
@@ -45,7 +45,7 @@ async fn admin_can_upload_a_coin_photo_and_the_card_uses_it(app: Application) {
 
     // The stored photo is exposed as a /storage/ URL for the card icon slot.
     let response = app
-        .get(&format!("/admin/coins/{}/json/", coin.id))
+        .get(format!("/admin/coins/{}/json/", coin.id))
         .acting_as(&admin)
         .await;
     response.assert_ok();
@@ -58,7 +58,7 @@ async fn admin_can_upload_a_coin_photo_and_the_card_uses_it(app: Application) {
     // And it is actually served from the public disk mount.
     let stored = Coin::find(coin.id).await.expect("coin query").expect("coin");
     let path = stored.image_path.expect("image path stored");
-    app.get(&format!("/storage/{path}")).await.assert_ok();
+    app.get(format!("/storage/{path}")).await.assert_ok();
 }
 
 #[laravel::test]
@@ -66,7 +66,7 @@ async fn non_image_uploads_are_rejected(app: Application) {
     let admin = make_user("admin2@telegram.local", true).await;
     let coin = make_coin().await;
 
-    app.post(&format!("/admin/coins/{}/image/", coin.id))
+    app.post(format!("/admin/coins/{}/image/", coin.id))
         .acting_as(&admin)
         .attach("image", Attachment::fake("notes.txt", 120))
         .await
@@ -85,7 +85,7 @@ async fn coin_without_photo_has_no_image_url(app: Application) {
     let coin = make_coin().await;
 
     let response = app
-        .get(&format!("/admin/coins/{}/json/", coin.id))
+        .get(format!("/admin/coins/{}/json/", coin.id))
         .acting_as(&admin)
         .await;
     response.assert_ok();

@@ -44,7 +44,7 @@ async fn make_session() -> SubmissionSession {
         session_id: session.id,
         min_count: 1,
         max_count: None,
-        price_per_ok: "2.50".parse().expect("decimal"),
+        price_per_ok: "2.50".parse::<laravel::numeric::Decimal>().expect("decimal"),
     })
     .await
     .expect("tier");

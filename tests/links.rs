@@ -68,6 +68,7 @@ async fn thumbnail_url_prefers_proxy_then_youtube(_app: Application) {
         thumbnail_telegram_file_id: "file-abc".into(),
         created_at: Default::default(),
         updated_at: Default::default(),
+        __connection: Default::default(),
     };
     assert_eq!(
         with_file.thumbnail_url().as_deref(),

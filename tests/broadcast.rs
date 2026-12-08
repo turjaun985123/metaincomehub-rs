@@ -19,7 +19,7 @@ async fn make_user(email: &str, is_admin: bool) -> User {
 
 async fn make_profile(user: &User, telegram_id: i64, is_banned: bool, bot_blocked: bool) -> TelegramProfile {
     create!(TelegramProfile {
-        user_id: user.id,
+        user_id: user.id as i64,
         telegram_id,
         username: format!("user{telegram_id}"),
         is_banned,
@@ -36,7 +36,7 @@ async fn audience_excludes_banned_and_blocked_profiles(_app: Application) {
     make_profile(&user, 222, true, false).await;
     make_profile(&user, 333, false, true).await;
 
-    let created = broadcast::create_broadcast(Some(user.id), 0, "hello", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello", Broadcast::STATUS_QUEUED)
         .await
         .expect("broadcast");
     assert_eq!(created.total_count, 1);
@@ -66,7 +66,7 @@ async fn chunk_sends_marks_blocked_and_completes(_app: Application) {
         }
     });
 
-    let created = broadcast::create_broadcast(Some(user.id), 0, "hello all", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello all", Broadcast::STATUS_QUEUED)
         .await
         .expect("broadcast");
     let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
@@ -103,7 +103,7 @@ async fn rate_limit_retries_after_retry_after(_app: Application) {
             .push(json!({ "ok": true, "result": {} })),
     );
 
-    let created = broadcast::create_broadcast(Some(user.id), 0, "slow down", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "slow down", Broadcast::STATUS_QUEUED)
         .await
         .expect("broadcast");
     let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
@@ -122,7 +122,7 @@ async fn resume_only_touches_queued_deliveries(_app: Application) {
     make_profile(&user, 111, false, false).await;
     make_profile(&user, 222, false, false).await;
 
-    let created = broadcast::create_broadcast(Some(user.id), 0, "resume me", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "resume me", Broadcast::STATUS_QUEUED)
         .await
         .expect("broadcast");
     // Simulate a previous run that already delivered to the first user.
@@ -239,7 +239,7 @@ async fn web_admin_broadcast_compose_confirm_flow(app: Application) {
     assert_eq!(draft.status, Broadcast::STATUS_DRAFT);
     assert_eq!(draft.total_count, 1);
 
-    app.post(&format!("/admin/broadcast/{}/send/", draft.id))
+    app.post(format!("/admin/broadcast/{}/send/", draft.id))
         .acting_as(&admin)
         .await
         .assert_redirect();
