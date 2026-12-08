@@ -40,7 +40,7 @@ fn tg_cookie(token: &str, secure: bool) -> Cookie {
 pub async fn tg_login(
     auth: Auth<User>,
     session: Session,
-    Section(telegram_config): Section<Telegram>,
+    telegram_config: Section<Telegram>,
     request: Request,
 ) -> laravel::Result<Response> {
     let is_json = request

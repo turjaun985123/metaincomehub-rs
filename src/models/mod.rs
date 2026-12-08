@@ -11,7 +11,8 @@ pub use links::{
 };
 pub use payments::{GlobalPaymentMethod, UserPaymentMethod};
 pub use submission::{
-    ProcessedReport, SessionColumn, SessionPricingTier, Submission, SubmissionPayment, SubmissionRow, SubmissionSession,
+    ProcessedReport, SessionColumn, SessionPricingTier, Submission, SubmissionLine, SubmissionPayment,
+    SubmissionSession,
 };
 pub use telegram::{BotStartMessage, TelegramProfile};
 pub use user::{User, UserFactory};

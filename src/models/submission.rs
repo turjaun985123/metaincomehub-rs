@@ -96,7 +96,7 @@ pub struct Submission {
     #[has_many]
     pub payments: HasMany<SubmissionPayment>,
     #[has_many]
-    pub rows: HasMany<SubmissionRow>,
+    pub rows: HasMany<SubmissionLine>,
 }
 
 #[model]
@@ -112,8 +112,10 @@ pub struct SubmissionPayment {
     pub submission: BelongsTo<Submission>,
 }
 
-#[model]
-pub struct SubmissionRow {
+/// Named `SubmissionLine` because the `#[model]` macro generates a
+/// `SubmissionRow` row type for `Submission` itself (E0428 in CI).
+#[model(table = "submission_rows")]
+pub struct SubmissionLine {
     pub id: i64,
     pub submission_id: i64,
     pub username: String,
