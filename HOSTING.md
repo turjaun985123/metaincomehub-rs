@@ -33,6 +33,27 @@ Report the `https://*.trycloudflare.com` link only after `curl` against it
 returns the app (health `/up` or home page). Tunnel + host die on VM/session
 restart; restart with the two commands above (run binary, then tunnel).
 
+## Verified 2026-12-08 on this VM (full-parity build 252ba7c, CI run 48139279800)
+
+- Artifact `metaincomehub-rs-252ba7c6c63edb75f9d89cac449c269c6ddd5e62`:
+  sha256 read-back OK, binary is ELF 64-bit x86-64. All 7 migrations ran
+  against local PostgreSQL 16 (database `laravel`; the local `.env`'s
+  `DATABASE_URL` must use the `postgres://` scheme and a reachable host —
+  the committed example's compose-style host does not resolve here).
+- Served on :8000 — `GET /up` → 200, guest `GET /` → 302 →
+  `/require-telegram`, `GET /require-telegram/` → 200, `GET /banned/` →
+  200. The served CSS bundle contains the theme tokens (#0a0e17, #00e68a,
+  Space Grotesk, Outfit).
+- Cloudflare tunnel re-checked 2026-12-08: still blocked on this VM —
+  cloudflared pre-checks FAIL (QUIC/UDP and HTTP2/TCP on port 7844) and
+  `https://mih.turjaun.xyz/up` returns 530. The tunnel config was
+  recreated at `/tmp/mih-cloudflared.yml` (tunnel
+  `4c78b4cd-c5be-4382-aaa3-843df0a23d3d`, credentials in
+  `~/.cloudflared/`). From a network where 7844 is open:
+  `./metaincomehub-rs serve` in the artifact dir, then
+  `~/workspace/tools/cloudflared tunnel --config /tmp/mih-cloudflared.yml --protocol http2 run`,
+  then `curl https://mih.turjaun.xyz/up` (expect 200).
+
 ## Verified 2026-12-08 on this VM (foundation build d7f1c4a)
 
 - PostgreSQL 16 installed locally (`pg_ctlcluster 16 main start`), database

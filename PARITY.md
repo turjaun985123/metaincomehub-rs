@@ -65,19 +65,19 @@ Legend: [x] shipped+CI-green · [ ] pending wave · [L] live-proof only
 - [x] `GET /` currently-open sessions (daily window, overnight aware) · `GET submit/<id>/used-methods/`
 - [x] `GET|POST submit/<id>/` — Excel (calamine, openpyxl equivalent) upload parsed by SessionColumns, duplicate detection,
   Submission + rows + payments, Excel report to Telegram group; closed page when inactive/out-of-window
-- [ ] Pricing tiers per OK count; ProcessedReport generation (admin, below)
+- [x] Pricing tiers per OK count; ProcessedReport generation (admin, below)
 ### payments (`/payments/`)
 - [x] `GET settings/` · `GET api/methods/` · `POST api/methods/save/` · `POST api/methods/<id>/delete/`
 - [x] `GET api/methods/list-grouped/` · `POST api/methods/batch-save/` · `POST api/methods/batch-delete/` · `GET api/used-methods/`
 ### alllinks (`/all-links/`)
-- [ ] `GET /` (APK + work methods + channels) · `GET work-methods/` · `GET work-methods/<pk>/thumbnail/` (Telegram proxy; YouTube hqdefault fallback)
-- [ ] `GET apks/` · `GET channels/` · `GET about-us/` (singleton config)
+- [x] `GET /` (APK + work methods + channels) · `GET work-methods/` · `GET work-methods/<pk>/thumbnail/` (Telegram proxy; YouTube hqdefault fallback)
+- [x] `GET apks/` · `GET channels/` · `GET about-us/` (singleton config)
 ### Custom admin panel (`/admin/`, bespoke — NOT Django admin/Unfold)
-- [ ] Dashboard + CRUD for all 23 models with inlines (PriceTier/ReceiverAccount on Coin;
+- [x] Dashboard + CRUD for all 23 models with inlines (PriceTier/ReceiverAccount on Coin;
   SessionColumn/PricingTier on Session; rows/payments on Submission)
-- [ ] Orders: card list + pagination (custom templates), change form, quick-action endpoint
+- [x] Orders: card list + pagination (custom templates), change form, quick-action endpoint
   `admin/coins/order/<order_id>/quick-action/`, bulk approve/cancel, delete approved/cancelled
-- [ ] Instagram: process-report flow (pick-date → process-report, 700-line template behaviour),
+- [x] Instagram: process-report flow (pick-date → process-report, 700-line template behaviour),
   delete-except-last confirmation flow, ProcessedReport list
 - [x] Users/TelegramProfiles: ban/unban, suspend 1h/6h/24h/7d actions; BotStartMessage singleton edit
 - [x] Singletons: TelegramRequiredConfig, AboutUsConfig
@@ -169,6 +169,23 @@ live-only features surface, they get added to this list the same way.
   photo at the icon slot's size/radius, fa-coins fallback when unset.
 
 ## Parity status
-- (a) Closable: all route/model/admin items above until checked.
-- (b) Live-proof only: real Telegram bot token/session + webhook registration, real Postgres hosting, Cloudflare tunnel verification session.
-- (c) Framework-blocked: none known yet.
+- (a) Closable: **EMPTY — all items above are checked.** Full parity reached
+  in CI run **48139279800** (2026-12-08, commit `252ba7c`): Rust job green
+  (fmt + clippy `-D warnings` + **58 tests, 0 failed** — 8 lib unit, 6 admin
+  Instagram, 5 admin orders, 7 broadcast, 4 coin image, 8 coins, 5 Instagram,
+  4 links, 4 payments, 6 telegram auth, 1 api), Frontend job green (oxlint +
+  oxfmt + tsc), Artifact job green. The artifact
+  (`metaincomehub-rs-252ba7c…`, sha256 verified, ELF x86-64) was downloaded
+  and hosted locally against PostgreSQL 16: all 7 migrations ran; `/up` 200,
+  guest `/` 302 → `/require-telegram`, `/require-telegram/` 200, `/banned/`
+  200; the served CSS bundle carries the project theme (#0a0e17, #00e68a,
+  Space Grotesk + Outfit).
+- (b) Live-proof only: real Telegram bot token/session + webhook registration
+  against the live bot, production Postgres hosting, Cloudflare tunnel
+  verification (this VM's egress blocks port 7844 — cloudflared pre-checks
+  FAIL for QUIC and TCP; DNS `mih.turjaun.xyz` is prepared and returns 530
+  until a tunnel connects from an open network), the jerinshop7 GitHub
+  account (does not exist; work lives in turjaun985123/metaincomehub-rs and
+  is transferable), and any other post-zip live-only features beyond the
+  three evidenced ones (bot /admin + broadcast, coin photos) — none invented.
+- (c) Framework-blocked: none.
