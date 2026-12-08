@@ -99,7 +99,7 @@ pub async fn sessions_index(user: Authenticated<User>) -> laravel::Result<Page> 
             open_time: fmt_time(&session.open_time),
             close_time: fmt_time(&session.close_time),
             target_date: fmt_date(&target),
-            target_count,
+            target_count: target_count as i64,
         });
     }
     Ok(inertia::render("Admin/Sessions", props! { sessions => views }))
@@ -399,7 +399,7 @@ pub async fn submissions_index(
             target_date: fmt_date(&submission.target_date),
             id_count: submission.id_count,
             ok_count: submission.ok_count,
-            row_count,
+            row_count: row_count as i64,
             submitted_at: telegram::fmt_timestamp(&submission.submitted_at, "%b %d, %Y %H:%M"),
         });
     }
@@ -453,7 +453,7 @@ pub async fn submissions_delete_except_last(user: Authenticated<User>, request: 
     }
     let doomed: Vec<_> = all.into_iter().skip(keep_last as usize).collect();
     let mut deleted = 0;
-    for submission in &doomed {
+    for submission in doomed {
         for line in SubmissionLine::query()
             .filter(SubmissionLine::submission_id.eq(submission.id))
             .get()

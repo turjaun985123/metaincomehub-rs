@@ -58,8 +58,8 @@ pub async fn users_index(user: Authenticated<User>) -> laravel::Result<Page> {
             ban_status: profile.ban_status_display(now),
             ban_reason: profile.ban_reason.clone(),
             bot_blocked: profile.bot_blocked,
-            order_count,
-            submission_count,
+            order_count: order_count as i64,
+            submission_count: submission_count as i64,
             joined: crate::services::telegram::fmt_timestamp(&profile.created_at, "%b %d, %Y %H:%M"),
         });
     }
@@ -124,7 +124,7 @@ pub async fn profiles_action(user: Authenticated<User>, request: Request) -> lar
                 update!(profile {
                     is_banned: true,
                     ban_reason: "Temporary suspension".to_string(),
-                    banned_until: Some(until.into()),
+                    banned_until: Some(until),
                     banned_at: Some(now_ts),
                 })
                 .await?;
