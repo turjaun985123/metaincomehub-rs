@@ -87,9 +87,10 @@ pub async fn ban_check(auth: Auth<User>, request: Request, next: Next) -> larave
         return Ok(next.run(request).await);
     };
 
+    let now: laravel::time::Timestamp = laravel::now().into();
     if profile.is_banned
         && let Some(until) = profile.banned_until
-        && until <= laravel::now()
+        && until <= now
     {
         update!(profile {
             is_banned: false,

@@ -16,11 +16,11 @@ pub struct SubmissionSession {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
-    #[has_many]
+    #[has_many(foreign_key = "session_id")]
     pub columns: HasMany<SessionColumn>,
-    #[has_many]
+    #[has_many(foreign_key = "session_id")]
     pub pricing_tiers: HasMany<SessionPricingTier>,
-    #[has_many]
+    #[has_many(foreign_key = "session_id")]
     pub submissions: HasMany<Submission>,
 }
 
@@ -42,7 +42,11 @@ impl SubmissionSession {
         if self.open_time <= self.close_time {
             return today;
         }
-        if now >= self.open_time { Date::tomorrow() } else { today }
+        if now >= self.open_time {
+            today.tomorrow().unwrap_or(today)
+        } else {
+            today
+        }
     }
 }
 
@@ -58,7 +62,7 @@ pub struct SessionColumn {
     #[default]
     pub order: i64,
 
-    #[belongs_to]
+    #[belongs_to(foreign_key = "session_id")]
     pub session: BelongsTo<SubmissionSession>,
 }
 
@@ -70,7 +74,7 @@ pub struct SessionPricingTier {
     pub max_count: Option<i64>,
     pub price_per_ok: Decimal,
 
-    #[belongs_to]
+    #[belongs_to(foreign_key = "session_id")]
     pub session: BelongsTo<SubmissionSession>,
 }
 
@@ -91,7 +95,7 @@ pub struct Submission {
     pub submitted_at: Timestamp,
     pub ip_address: Option<String>,
 
-    #[belongs_to]
+    #[belongs_to(foreign_key = "session_id")]
     pub session: BelongsTo<SubmissionSession>,
     #[has_many]
     pub payments: HasMany<SubmissionPayment>,
@@ -140,6 +144,6 @@ pub struct ProcessedReport {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
-    #[belongs_to]
+    #[belongs_to(foreign_key = "session_id")]
     pub session: BelongsTo<SubmissionSession>,
 }

@@ -105,8 +105,9 @@ jobs:
             - name: Package artifact metaincomehub-rs-<sha>
               run: |
                   PKG="dist/metaincomehub-rs-${GITHUB_SHA::7}"
-                  mkdir -p "$PKG/public"
+                  mkdir -p "$PKG/public" "$PKG/resources"
                   cp target/release/metaincomehub-rs "$PKG/"
+                  cp -r resources/views "$PKG/resources/views"
                   cp -r public/build "$PKG/public/build" 2>/dev/null || true
                   cp public/favicon.ico "$PKG/public/" 2>/dev/null || true
                   cp .env.example "$PKG/"
