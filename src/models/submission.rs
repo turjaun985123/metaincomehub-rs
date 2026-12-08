@@ -42,7 +42,7 @@ impl SubmissionSession {
         if self.open_time <= self.close_time {
             return today;
         }
-        if now >= self.open_time { today.tomorrow() } else { today }
+        if now >= self.open_time { Date::tomorrow() } else { today }
     }
 }
 

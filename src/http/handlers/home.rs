@@ -1,6 +1,5 @@
 use laravel::auth::{Auth, Authenticated};
 use laravel::inertia::{self, Page, props};
-use laravel::prelude::*;
 
 use crate::models::{HomeButton, TelegramProfile, User};
 
