@@ -69,6 +69,8 @@ struct CoinView {
     description: String,
     require_sender_token: bool,
     sender_token_label: String,
+    /// Live-only feature: `/storage/...` URL of the custom coin photo.
+    image_url: Option<String>,
     tiers: Vec<TierView>,
     receiver_accounts: Vec<ReceiverView>,
 }
@@ -91,6 +93,7 @@ async fn coin_views(coins: &[Coin]) -> laravel::Result<Vec<CoinView>> {
             description: coin.description.clone(),
             require_sender_token: coin.require_sender_token,
             sender_token_label: coin.sender_token_label.clone(),
+            image_url: coin.image_path.as_ref().map(|path| format!("/storage/{path}")),
             tiers: tiers.iter().map(TierView::from).collect(),
             receiver_accounts: receivers
                 .iter()
@@ -117,8 +120,8 @@ async fn active_coin(id: i64) -> laravel::Result<Coin> {
 async fn tier_for(coin_id: i64, amount: i64) -> laravel::Result<Option<PriceTier>> {
     Ok(PriceTier::query()
         .filter(PriceTier::coin_id.eq(coin_id))
-        .filter(PriceTier::min_amount.lte(amount))
-        .filter(PriceTier::max_amount.gte(amount))
+        .filter(PriceTier::min_amount.le(amount))
+        .filter(PriceTier::max_amount.ge(amount))
         .order_by(PriceTier::min_amount.asc())
         .first()
         .await?)
@@ -223,12 +226,13 @@ pub async fn calculate(_user: Authenticated<User>, Query(query): Query<Calculate
         return Ok(bad("Amount out of range"));
     };
 
+    let price_per_k = decimal_f64(&tier.price_per_k);
     let total = Decimal::from(amount) / Decimal::from(1000) * tier.price_per_k;
     Ok(json_response(
         200,
         json!({
             "total": decimal_f64(&total),
-            "price_per_k": decimal_f64(&tier.price_per_k),
+            "price_per_k": price_per_k,
             "tier_label": tier.display_range(),
         }),
     ))
@@ -291,7 +295,7 @@ pub async fn submit_order(
     let mut screenshot: Option<(Vec<u8>, String, String)> = None;
     let mut screenshot_hash: Option<String> = None;
     if let Some(file) = &input.screenshot {
-        if file.size() > SCREENSHOT_MAX_SIZE {
+        if file.size() > SCREENSHOT_MAX_SIZE as u64 {
             return back_to_form(id, "Screenshot must be under 10 MB.");
         }
         let bytes = file.bytes().await?;
@@ -309,7 +313,7 @@ pub async fn submit_order(
         screenshot_hash = Some(hash);
         screenshot = Some((
             bytes,
-            file.client_name().unwrap_or("screenshot.png").to_string(),
+            file.client_name().to_string(),
             file.client_content_type().unwrap_or("image/png").to_string(),
         ));
     }

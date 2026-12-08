@@ -108,6 +108,50 @@ improvement over source, same visual theme).
   commands; the public link is a live-proof item until run from an open network.
 - Wave 4+: coins+bot/webhook → instagram_work → payments → alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
 
+## Live-only features (post-zip updates — same-to-same requirements)
+
+The live deployment ("MIH premium shop" bot + live site) has features the
+uploaded zip does NOT contain (verified: the zip has no `/admin` bot command,
+no broadcast, and no Coin image field). Evidenced by the user's screenshots
+of the live bot/site, 2026-12-08. Only these evidenced features are in
+scope — the user's other post-zip updates live only on Render / the
+suspended GitHub account and cannot be recovered from here; if more
+live-only features surface, they get added to this list the same way.
+
+- [ ] **Bot `/admin` login**: sending `/admin` to the bot replies
+  "🔐 Admin Login — Use the format: /admin username password — Replace
+  `username` and `password` with your admin panel credentials."
+  `/admin <username> <password>` authenticates against admin-panel
+  credentials (framework users with `is_admin`) and opens a bot admin
+  session (12h, DB-backed). Wording of success/failure replies is
+  port-chosen (not evidenced).
+- [ ] **Broadcast** (bot + web admin): admins broadcast a message to all
+  TelegramProfiles who started the bot, excluding banned users.
+  - Bot surface: after `/admin` login, `/broadcast <text>` → audience
+    count + explicit confirm (inline Send/Cancel) → queued send.
+  - Web surface: `/admin/broadcast/` themed page — compose, preview,
+    audience count, explicit confirm, live progress, delivery report;
+    history list (who sent, when, text, counts).
+  - Telegram limits done right: database queue job, chunked sending at
+    ≤ 25 msg/s (Bot API ≈30 msg/s global, ≈1 msg/s per chat — one
+    message per user per broadcast, so the global cap binds), `429`
+    `retry_after` honoured with backoff and RESUME (deliveries are
+    per-user rows; a restarted job only ever touches `queued` rows —
+    never restarts from zero), `403` (blocked/deactivated) marks the
+    delivery blocked and the profile `bot_blocked` (excluded from future
+    audiences), other errors retry up to 3 attempts then `failed`.
+  - Persistence: `broadcasts` (sender, text, status, total/sent/failed/
+    blocked counters, timestamps) + `broadcast_deliveries` (per-user
+    status/attempts/error) so progress survives restarts.
+- [x] **Coin photos**: each coin card on the live site shows a distinct
+  custom photo (Coinsta Coin logo, Top/Nitro follower images) in the
+  card's icon slot, above the "Submit to Admin →" button; the zip has no
+  image field (generic fa-coins icon). Port: `coins.image_path` (new
+  forward migration 000004), upload/replace/remove from the admin panel
+  (`/admin/coins/`, sniffed image type, ≤ 5 MB port-chosen cap, public
+  disk `coins/` served at `/storage/coins/…`), list + detail render the
+  photo at the icon slot's size/radius, fa-coins fallback when unset.
+
 ## Parity status
 - (a) Closable: all route/model/admin items above until checked.
 - (b) Live-proof only: real Telegram bot token/session + webhook registration, real Postgres hosting, Cloudflare tunnel verification session.

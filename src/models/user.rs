@@ -10,6 +10,9 @@ pub struct User {
     pub name: String,
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
+    /// Gates the custom admin panel and the bot `/admin` login.
+    #[default]
+    pub is_admin: bool,
     #[serde(skip)]
     pub password: PasswordHash,
     #[serde(skip)]

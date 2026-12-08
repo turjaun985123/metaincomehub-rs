@@ -22,16 +22,25 @@ export default function CoinDetail({ coin }: Props) {
                 </Link>
 
                 <div className="mb-8 text-center">
-                    <div
-                        className="mb-4 inline-flex h-20 w-20 items-center justify-center rounded-2xl text-5xl"
-                        style={{
-                            background: 'var(--accent-dim)',
-                            border: '1px solid var(--accent)',
-                            color: 'var(--accent)',
-                        }}
-                    >
-                        <i className="fas fa-coins" />
-                    </div>
+                    {coin.image_url ? (
+                        <img
+                            src={coin.image_url}
+                            alt={coin.name}
+                            className="mb-4 inline-block h-20 w-20 rounded-2xl object-cover"
+                            style={{ border: '1px solid var(--accent)' }}
+                        />
+                    ) : (
+                        <div
+                            className="mb-4 inline-flex h-20 w-20 items-center justify-center rounded-2xl text-5xl"
+                            style={{
+                                background: 'var(--accent-dim)',
+                                border: '1px solid var(--accent)',
+                                color: 'var(--accent)',
+                            }}
+                        >
+                            <i className="fas fa-coins" />
+                        </div>
+                    )}
                     <h1 className="font-display text-4xl font-extrabold tracking-tight">{coin.name}</h1>
                 </div>
 

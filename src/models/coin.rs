@@ -16,6 +16,9 @@ pub struct Coin {
     pub require_sender_token: bool,
     #[default]
     pub sender_token_label: String,
+    /// Live-only feature: custom coin photo (public-disk path), uploaded
+    /// from the admin panel. `None` → the fa-coins icon is shown.
+    pub image_path: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

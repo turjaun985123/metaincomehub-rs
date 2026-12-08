@@ -24,6 +24,7 @@ export interface CoinView {
     description: string;
     require_sender_token: boolean;
     sender_token_label: string;
+    image_url: string | null;
     tiers: Tier[];
     receiver_accounts: Receiver[];
 }
@@ -150,16 +151,25 @@ export default function CoinsHome({ coins }: Props) {
                                 style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
                             >
                                 <Link href={`/coins/${coin.id}/`} className="block" style={{ color: 'inherit' }}>
-                                    <div
-                                        className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl text-2xl"
-                                        style={{
-                                            background: 'var(--accent-dim)',
-                                            border: '1px solid var(--accent)',
-                                            color: 'var(--accent)',
-                                        }}
-                                    >
-                                        <i className="fas fa-coins" />
-                                    </div>
+                                    {coin.image_url ? (
+                                        <img
+                                            src={coin.image_url}
+                                            alt={coin.name}
+                                            className="mb-4 h-12 w-12 rounded-xl object-cover"
+                                            style={{ border: '1px solid var(--accent)' }}
+                                        />
+                                    ) : (
+                                        <div
+                                            className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl text-2xl"
+                                            style={{
+                                                background: 'var(--accent-dim)',
+                                                border: '1px solid var(--accent)',
+                                                color: 'var(--accent)',
+                                            }}
+                                        >
+                                            <i className="fas fa-coins" />
+                                        </div>
+                                    )}
                                     <div className="mb-2 font-display text-xl font-bold">{coin.name}</div>
                                     {coin.description && (
                                         <div
