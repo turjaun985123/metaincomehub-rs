@@ -608,6 +608,7 @@ pub async fn report_page(user: Authenticated<User>, Params(id): Params<i64>) -> 
 }
 
 #[laravel::input]
+#[validate(anyone)]
 pub struct ReportInput {
     pub ok_file: Option<UploadedFile>,
     pub target_date: Option<String>,
@@ -621,11 +622,10 @@ pub async fn report_process(
     user: Authenticated<User>,
     telegram_config: Section<Telegram>,
     Params(id): Params<i64>,
-    request: Request,
+    laravel::validation::Valid(input): laravel::validation::Valid<ReportInput>,
 ) -> laravel::Result<Response> {
     require_admin(&user)?;
     let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    let input: ReportInput = request.parse()?;
     let back = format!("/admin/sessions/{id}/report/");
     let Some(file) = input.ok_file else {
         inertia::flash("error", "Please upload a file.")?;
