@@ -24,12 +24,12 @@ pub struct SendBroadcast {
 impl SendBroadcast {
     async fn handle(self, telegram: Section<Telegram>) -> laravel::Result<()> {
         let bot_token = telegram.bot_token().to_string();
-        let mut resume_delay_secs: u64 = 1;
+        let mut resume_delay_secs: i64 = 1;
 
         for _ in 0..MAX_CHUNKS_PER_RUN {
             let result = broadcast::process_chunk(&bot_token, self.broadcast_id, CHUNK_SIZE).await?;
             if let Some(secs) = result.rate_limited_for {
-                resume_delay_secs = secs.max(1);
+                resume_delay_secs = i64::try_from(secs.max(1)).unwrap_or(3600);
                 break;
             }
             if !result.remaining {

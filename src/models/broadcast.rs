@@ -1,7 +1,7 @@
 use laravel::model::{BelongsTo, HasMany, model};
 use laravel::time::Timestamp;
 
-use crate::models::{TelegramProfile, User};
+use crate::models::TelegramProfile;
 
 /// Live-only feature: a broadcast message to every reachable bot user.
 /// Counters are persisted per delivery outcome so progress and the
@@ -81,7 +81,4 @@ pub struct BotAdminSession {
     pub expires_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-
-    #[belongs_to]
-    pub user: BelongsTo<User>,
 }

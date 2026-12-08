@@ -51,7 +51,9 @@ pub async fn send_one(bot_token: &str, chat_id: i64, text: &str) -> SendOutcome 
         return SendOutcome::Sent;
     }
     let description = body["description"].as_str().unwrap_or("unknown error").to_string();
-    let error_code = body["error_code"].as_i64().unwrap_or(status as i64);
+    let error_code = body["error_code"]
+        .as_i64()
+        .unwrap_or_else(|| i64::from(status.as_u16()));
     match error_code {
         429 => {
             let retry_after = body["parameters"]["retry_after"].as_u64().unwrap_or(5);

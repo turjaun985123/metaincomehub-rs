@@ -13,7 +13,6 @@ use serde_json::json;
 use crate::jobs::send_broadcast::SendBroadcast;
 use crate::models::{Broadcast, BroadcastDelivery, Coin, TelegramProfile, User};
 use crate::services::broadcast;
-use laravel::queue::Queueable;
 
 /// Coin photos: images only, at most 5 MB (port-chosen cap, PARITY.md).
 const COIN_IMAGE_MAX_SIZE: u64 = 5 * 1024 * 1024;
@@ -181,7 +180,7 @@ pub async fn broadcast_store(user: Authenticated<User>, request: Request) -> lar
         inertia::flash("error", "Broadcast message cannot be empty.")?;
         return Ok(Redirect::to("/admin/broadcast/").into_response());
     }
-    let created = broadcast::create_broadcast(Some(user.id), 0, &text, Broadcast::STATUS_DRAFT).await?;
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, &text, Broadcast::STATUS_DRAFT).await?;
     Ok(Redirect::to(format!("/admin/broadcast/{}/", created.id)).into_response())
 }
 

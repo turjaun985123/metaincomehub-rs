@@ -393,7 +393,7 @@ pub async fn submit_order(
                 serde_json::Value::Number(n) => n.to_string().parse().ok(),
                 _ => None,
             })
-            .unwrap_or(total_amount);
+            .unwrap_or_else(|| total_amount.clone());
         create!(OrderPayment {
             order_id: order.id,
             payment_method_id: global.id,

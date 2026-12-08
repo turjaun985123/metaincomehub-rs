@@ -4,7 +4,6 @@
 //! when the update was an admin command/callback.
 
 use laravel::model::{create, update};
-use laravel::queue::Queueable;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
@@ -90,7 +89,7 @@ pub async fn handle_message(bot_token: &str, message: &serde_json::Value) -> lar
             }
             create!(BotAdminSession {
                 telegram_id: from_id,
-                user_id: user.id,
+                user_id: user.id as i64,
                 expires_at: (laravel::now() + SESSION_HOURS.hours()).into(),
             })
             .await?;
