@@ -795,8 +795,7 @@ pub async fn report_process(
             .expect("header");
     }
     let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
-    let mut row_num: u32 = 1;
-    for (username, agg) in &users {
+    for (row_num, (username, agg)) in (1_u32..).zip(users.iter()) {
         let rate = price_for(agg.ok_count);
         let total = rate.clone() * laravel::numeric::Decimal::from(agg.ok_count);
         // method name -> numbers (first-seen order)
@@ -824,7 +823,7 @@ pub async fn report_process(
         values.push(total.to_string());
         for (ci, value) in values.iter().enumerate() {
             widths[ci] = widths[ci].max(value.len());
-            if row_num % 2 == 0 {
+            if row_num.is_multiple_of(2) {
                 sheet
                     .write_string_with_format(row_num, ci as u16, value.clone(), &zebra)
                     .expect("row");

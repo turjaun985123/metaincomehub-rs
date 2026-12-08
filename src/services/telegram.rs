@@ -381,6 +381,7 @@ pub async fn notify_order_status(bot_token: &str, order: &crate::models::Order) 
 /// Source `send_user_payment_report`: the personal payment report sent
 /// after an admin processes a session report. Markdown (v1) format.
 /// Returns true on success.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_user_payment_report(
     bot_token: &str,
     chat_id: i64,
