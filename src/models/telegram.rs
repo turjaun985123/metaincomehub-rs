@@ -22,6 +22,10 @@ pub struct TelegramProfile {
     pub ban_reason: String,
     pub banned_until: Option<Timestamp>,
     pub banned_at: Option<Timestamp>,
+    /// Set when Telegram reports the user blocked/deactivated the bot
+    /// (403 during a broadcast) — excluded from future audiences.
+    #[default]
+    pub bot_blocked: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

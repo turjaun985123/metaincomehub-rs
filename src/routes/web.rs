@@ -33,6 +33,11 @@ pub fn routes(route: &mut Router) {
     route.post("/admin/coins/{id}/image/", admin::coin_image_store);
     route.post("/admin/coins/{id}/image/remove/", admin::coin_image_remove);
     route.get("/admin/coins/{id}/json/", admin::coin_json);
+    route.get("/admin/broadcast/", admin::broadcast_index);
+    route.post("/admin/broadcast/", admin::broadcast_store);
+    // Literal-ish order: {id} routes after the index/store pair.
+    route.get("/admin/broadcast/{id}/", admin::broadcast_show);
+    route.post("/admin/broadcast/{id}/send/", admin::broadcast_send);
 
     route
         .fallback(async || laravel::abort(404))

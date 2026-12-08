@@ -227,13 +227,14 @@ pub async fn calculate(_user: Authenticated<User>, Query(query): Query<Calculate
     };
 
     let price_per_k = decimal_f64(&tier.price_per_k);
+    let tier_label = tier.display_range();
     let total = Decimal::from(amount) / Decimal::from(1000) * tier.price_per_k;
     Ok(json_response(
         200,
         json!({
             "total": decimal_f64(&total),
             "price_per_k": price_per_k,
-            "tier_label": tier.display_range(),
+            "tier_label": tier_label,
         }),
     ))
 }
@@ -344,7 +345,7 @@ pub async fn submit_order(
             user_id: Some(user.id as i64),
             sender_token: sender_token.clone(),
             coin_amount,
-            total_amount,
+            total_amount: total_amount.clone(),
             screenshot_hash: screenshot_hash.clone(),
             status: Order::STATUS_PENDING.to_string(),
         })
@@ -630,9 +631,12 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
 
     let bot_token = telegram_config.bot_token();
 
-    // Any message → /start message (source behaviour).
+    // Live-only bot admin commands (/admin, /broadcast, /logout) are
+    // handled first; any other message → /start message (source behaviour).
     if let Some(message) = data.get("message") {
-        if let Some(chat_id) = message["chat"]["id"].as_i64() {
+        if !crate::http::handlers::bot_admin::handle_message(bot_token, message).await?
+            && let Some(chat_id) = message["chat"]["id"].as_i64()
+        {
             telegram::send_start_message(bot_token, chat_id).await?;
         }
         return Ok(json_response(200, json!({ "ok": true })));
@@ -641,6 +645,11 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
     let Some(callback) = data.get("callback_query") else {
         return Ok(json_response(200, json!({ "ok": true })));
     };
+
+    // Broadcast confirm/cancel callbacks (live-only feature).
+    if crate::http::handlers::bot_admin::handle_callback(bot_token, callback).await? {
+        return Ok(json_response(200, json!({ "ok": true })));
+    }
 
     let callback_id = callback["id"].as_str().unwrap_or_default();
     let chat_id = callback["message"]["chat"]["id"].as_i64().unwrap_or_default();

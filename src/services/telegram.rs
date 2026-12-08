@@ -245,6 +245,41 @@ pub async fn send_start_message(bot_token: &str, chat_id: i64) -> laravel::Resul
     Ok(())
 }
 
+/// Plain-text sendMessage (no parse mode), optional inline keyboard.
+/// Used by the bot admin/broadcast flow where the text is admin-typed.
+pub async fn send_message_plain(
+    bot_token: &str,
+    chat_id: i64,
+    text: &str,
+    reply_markup: Option<serde_json::Value>,
+) -> laravel::Result<Option<serde_json::Value>> {
+    let mut payload = serde_json::json!({ "chat_id": chat_id, "text": text });
+    if let Some(markup) = reply_markup {
+        payload["reply_markup"] = markup;
+    }
+    bot_api(bot_token, "sendMessage", payload).await
+}
+
+/// Source `edit_message_text` (plain text variant for bot admin messages).
+pub async fn edit_message_text(
+    bot_token: &str,
+    chat_id: i64,
+    message_id: i64,
+    text: &str,
+    reply_markup: Option<serde_json::Value>,
+) -> laravel::Result<()> {
+    let mut payload = serde_json::json!({
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+    });
+    if let Some(markup) = reply_markup {
+        payload["reply_markup"] = markup;
+    }
+    let _ = bot_api(bot_token, "editMessageText", payload).await?;
+    Ok(())
+}
+
 pub async fn answer_callback(bot_token: &str, callback_id: &str, text: &str) -> laravel::Result<()> {
     let _ = bot_api(
         bot_token,

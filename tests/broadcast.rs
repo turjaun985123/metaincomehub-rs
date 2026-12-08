@@ -1,0 +1,249 @@
+use laravel::http::client::{self, Request};
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+use metaincomehub_rs::models::{BotAdminSession, Broadcast, BroadcastDelivery, TelegramProfile, User};
+use metaincomehub_rs::services::broadcast;
+
+async fn make_user(email: &str, is_admin: bool) -> User {
+    create!(User {
+        name: "Person",
+        email: email.to_string(),
+        password: "password-password",
+        is_admin,
+    })
+    .await
+    .expect("user")
+}
+
+async fn make_profile(user: &User, telegram_id: i64, is_banned: bool, bot_blocked: bool) -> TelegramProfile {
+    create!(TelegramProfile {
+        user_id: user.id,
+        telegram_id,
+        username: format!("user{telegram_id}"),
+        is_banned,
+        bot_blocked,
+    })
+    .await
+    .expect("profile")
+}
+
+#[laravel::test]
+async fn audience_excludes_banned_and_blocked_profiles(_app: Application) {
+    let user = make_user("aud@telegram.local", false).await;
+    make_profile(&user, 111, false, false).await;
+    make_profile(&user, 222, true, false).await;
+    make_profile(&user, 333, false, true).await;
+
+    let created = broadcast::create_broadcast(Some(user.id), 0, "hello", Broadcast::STATUS_QUEUED)
+        .await
+        .expect("broadcast");
+    assert_eq!(created.total_count, 1);
+    let deliveries = BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(created.id))
+        .get()
+        .await
+        .expect("deliveries");
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].chat_id, 111);
+}
+
+#[laravel::test]
+async fn chunk_sends_marks_blocked_and_completes(_app: Application) {
+    let user = make_user("chunk@telegram.local", false).await;
+    make_profile(&user, 111, false, false).await;
+    let blocked_profile = make_profile(&user, 222, false, false).await;
+
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        if request.data()["chat_id"] == json!(222) {
+            client::response().status(403).json(json!({
+                "ok": false, "error_code": 403,
+                "description": "Forbidden: bot was blocked by the user",
+            }))
+        } else {
+            client::response().json(json!({ "ok": true, "result": {} }))
+        }
+    });
+
+    let created = broadcast::create_broadcast(Some(user.id), 0, "hello all", Broadcast::STATUS_QUEUED)
+        .await
+        .expect("broadcast");
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 2);
+    assert!(!result.remaining);
+
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(after.sent_count, 1);
+    assert_eq!(after.blocked_count, 1);
+
+    // The 403 profile is now marked unreachable for future audiences.
+    let profile = TelegramProfile::find(blocked_profile.id)
+        .await
+        .expect("query")
+        .expect("profile");
+    assert!(profile.bot_blocked);
+}
+
+#[laravel::test]
+async fn rate_limit_retries_after_retry_after(_app: Application) {
+    let user = make_user("rl@telegram.local", false).await;
+    make_profile(&user, 111, false, false).await;
+
+    let _http = client::fake().with(
+        "api.telegram.org/*",
+        client::sequence()
+            .push(client::response().status(429).json(json!({
+                "ok": false, "error_code": 429, "description": "Too Many Requests",
+                "parameters": { "retry_after": 0 },
+            })))
+            .push(json!({ "ok": true, "result": {} })),
+    );
+
+    let created = broadcast::create_broadcast(Some(user.id), 0, "slow down", Broadcast::STATUS_QUEUED)
+        .await
+        .expect("broadcast");
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 1);
+
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.sent_count, 1);
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+}
+
+#[laravel::test]
+async fn resume_only_touches_queued_deliveries(_app: Application) {
+    let user = make_user("resume@telegram.local", false).await;
+    make_profile(&user, 111, false, false).await;
+    make_profile(&user, 222, false, false).await;
+
+    let created = broadcast::create_broadcast(Some(user.id), 0, "resume me", Broadcast::STATUS_QUEUED)
+        .await
+        .expect("broadcast");
+    // Simulate a previous run that already delivered to the first user.
+    let mut deliveries = BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(created.id))
+        .order_by(BroadcastDelivery::id.asc())
+        .get()
+        .await
+        .expect("deliveries");
+    let mut first = deliveries.remove(0);
+    update!(first {
+        status: BroadcastDelivery::STATUS_SENT.to_string(),
+    })
+    .await
+    .expect("mark sent");
+    let mut b = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    update!(b { sent_count: 1 }).await.expect("counter");
+
+    let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 1);
+    http.assert_sent_count(1);
+
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.sent_count, 2);
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+}
+
+fn webhook_message(telegram_id: i64, text: &str) -> serde_json::Value {
+    json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 10,
+            "from": { "id": telegram_id, "first_name": "Boss" },
+            "chat": { "id": telegram_id, "type": "private" },
+            "text": text,
+        },
+    })
+}
+
+#[laravel::test]
+async fn bot_admin_login_and_broadcast_flow(app: Application) {
+    let _http = client::fake();
+    let admin = make_user("boss@telegram.local", true).await;
+    let fan = make_user("fan@telegram.local", false).await;
+    make_profile(&fan, 555, false, false).await;
+    let _ = admin;
+
+    // Bare /admin: instructions only, no session.
+    app.post("/api/telegram/webhook/")
+        .body(webhook_message(999, "/admin").to_string())
+        .header("content-type", "application/json")
+        .await
+        .assert_ok();
+    assert_eq!(BotAdminSession::query().count().await.expect("count"), 0);
+
+    // Wrong password: still no session.
+    app.post("/api/telegram/webhook/")
+        .body(webhook_message(999, "/admin boss@telegram.local wrong-pass").to_string())
+        .header("content-type", "application/json")
+        .await
+        .assert_ok();
+    assert_eq!(BotAdminSession::query().count().await.expect("count"), 0);
+
+    // Correct admin credentials: session opens.
+    app.post("/api/telegram/webhook/")
+        .body(webhook_message(999, "/admin boss@telegram.local password-password").to_string())
+        .header("content-type", "application/json")
+        .await
+        .assert_ok();
+    assert_eq!(BotAdminSession::query().count().await.expect("count"), 1);
+
+    // /broadcast creates a pending broadcast awaiting confirmation.
+    app.post("/api/telegram/webhook/")
+        .body(webhook_message(999, "/broadcast hello everyone").to_string())
+        .header("content-type", "application/json")
+        .await
+        .assert_ok();
+    let pending = Broadcast::query().first().await.expect("query").expect("broadcast");
+    assert_eq!(pending.status, Broadcast::STATUS_AWAITING_CONFIRMATION);
+    assert_eq!(pending.total_count, 1);
+    assert_eq!(pending.text, "hello everyone");
+}
+
+#[laravel::test]
+async fn broadcast_requires_admin_session_in_bot(app: Application) {
+    let _http = client::fake();
+    app.post("/api/telegram/webhook/")
+        .body(webhook_message(4242, "/broadcast sneaky").to_string())
+        .header("content-type", "application/json")
+        .await
+        .assert_ok();
+    assert_eq!(Broadcast::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
+async fn web_admin_broadcast_compose_confirm_flow(app: Application) {
+    let plain = make_user("plain2@telegram.local", false).await;
+    app.get("/admin/broadcast/").acting_as(&plain).await.assert_forbidden();
+
+    let admin = make_user("webboss@telegram.local", true).await;
+    let fan = make_user("fan2@telegram.local", false).await;
+    make_profile(&fan, 777, false, false).await;
+
+    app.post("/admin/broadcast/")
+        .acting_as(&admin)
+        .form([("text", "site announcement")])
+        .await
+        .assert_redirect();
+
+    let draft = Broadcast::query().first().await.expect("query").expect("draft");
+    assert_eq!(draft.status, Broadcast::STATUS_DRAFT);
+    assert_eq!(draft.total_count, 1);
+
+    app.post(&format!("/admin/broadcast/{}/send/", draft.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    let queued = Broadcast::find(draft.id).await.expect("query").expect("broadcast");
+    assert_eq!(queued.status, Broadcast::STATUS_QUEUED);
+}
