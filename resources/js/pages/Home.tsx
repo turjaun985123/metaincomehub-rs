@@ -57,8 +57,8 @@ export default function Home({ buttons }: Props) {
                         className="mb-10 leading-relaxed"
                         style={{ fontSize: 'clamp(0.9rem, 3vw, 1.1rem)', color: 'var(--muted)' }}
                     >
-                        Your all-in-one platform for discovering real online income methods, tools,
-                        and strategies that <span style={{ color: 'var(--accent)' }}>actually work</span>.
+                        Your all-in-one platform for discovering real online income methods, tools, and strategies that{' '}
+                        <span style={{ color: 'var(--accent)' }}>actually work</span>.
                     </p>
 
                     <div className="flex w-full flex-col items-stretch gap-3">

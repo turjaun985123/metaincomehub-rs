@@ -27,21 +27,14 @@ export default function Banned({ profile }: Props) {
                     {profile ? (
                         <div className="mt-6 space-y-3 text-left">
                             <div>
-                                <p className="text-xs font-bold tracking-widest text-[#6b7a99] uppercase">
-                                    Reason
-                                </p>
-                                <p className="mt-1 text-sm">
-                                    {profile.ban_reason || 'No reason provided.'}
-                                </p>
+                                <p className="text-xs font-bold tracking-widest text-[#6b7a99] uppercase">Reason</p>
+                                <p className="mt-1 text-sm">{profile.ban_reason || 'No reason provided.'}</p>
                             </div>
                             {profile.banned_until ? (
-                                <p className="text-xs text-[#6b7a99]">
-                                    Suspension ends: {profile.banned_until}
-                                </p>
+                                <p className="text-xs text-[#6b7a99]">Suspension ends: {profile.banned_until}</p>
                             ) : (
                                 <p className="text-xs text-[#6b7a99]">
-                                    This restriction is permanent. Contact support if you believe
-                                    this is a mistake.
+                                    This restriction is permanent. Contact support if you believe this is a mistake.
                                 </p>
                             )}
                         </div>

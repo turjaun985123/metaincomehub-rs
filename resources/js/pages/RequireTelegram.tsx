@@ -43,8 +43,8 @@ export default function RequireTelegram({ bot_link }: Props) {
                     <i className="fab fa-telegram mb-5 text-5xl text-brand-500" />
                     <h1 className="font-display text-2xl font-extrabold">Telegram Required</h1>
                     <p className="mt-3 text-sm leading-relaxed text-[#6b7a99]">
-                        MetaIncomeHub only works inside our Telegram Mini App. Open the bot below
-                        and tap <strong className="text-[#e8ecf4]">/start</strong> to continue.
+                        MetaIncomeHub only works inside our Telegram Mini App. Open the bot below and tap{' '}
+                        <strong className="text-[#e8ecf4]">/start</strong> to continue.
                     </p>
                     <p className="mt-8 mb-3 text-xs font-bold tracking-widest text-[#6b7a99] uppercase">
                         How to access

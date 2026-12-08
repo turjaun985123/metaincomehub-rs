@@ -39,8 +39,7 @@ impl WorkMethod {
         if !self.thumbnail_telegram_file_id.is_empty() {
             return Some(format!("/all-links/work-methods/{}/thumbnail/", self.id));
         }
-        extract_youtube_id(&self.video_link)
-            .map(|id| format!("https://img.youtube.com/vi/{id}/hqdefault.jpg"))
+        extract_youtube_id(&self.video_link).map(|id| format!("https://img.youtube.com/vi/{id}/hqdefault.jpg"))
     }
 }
 

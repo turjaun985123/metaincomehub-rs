@@ -44,11 +44,7 @@ async fn profile_for(auth: &Auth<User>) -> laravel::Result<Option<TelegramProfil
 /// match the session token — the cookie can only be kept alive by JavaScript
 /// running inside the Telegram WebView (source docstring, middleware.py).
 #[middleware]
-pub async fn telegram_check(
-    auth: Auth<User>,
-    request: Request,
-    next: Next,
-) -> laravel::Result<Response> {
+pub async fn telegram_check(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path().to_string();
     if TELEGRAM_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
         return Ok(next.run(request).await);
@@ -60,10 +56,7 @@ pub async fn telegram_check(
 
     let (session_token, cookie_token) = {
         let session = request.session()?;
-        (
-            session.get::<String>("tg_web_token"),
-            request.cookie("tg_web_check"),
-        )
+        (session.get::<String>("tg_web_token"), request.cookie("tg_web_check"))
     };
 
     if let (Some(session_token), Some(cookie_token)) = (&session_token, &cookie_token)
@@ -84,11 +77,7 @@ pub async fn telegram_check(
 
 /// Blocks banned Telegram users; expired suspensions auto-clear (source).
 #[middleware]
-pub async fn ban_check(
-    auth: Auth<User>,
-    request: Request,
-    next: Next,
-) -> laravel::Result<Response> {
+pub async fn ban_check(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path().to_string();
     if BAN_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
         return Ok(next.run(request).await);

@@ -51,10 +51,7 @@ export default function History({ orders, submission_groups }: Props) {
     return (
         <Layout>
             <div className="mx-auto max-w-[800px] py-8">
-                <Link
-                    href="/api/auth/profile/"
-                    className="mb-4 inline-flex items-center gap-2 text-sm text-[#6b7a99]"
-                >
+                <Link href="/api/auth/profile/" className="mb-4 inline-flex items-center gap-2 text-sm text-[#6b7a99]">
                     <i className="fas fa-arrow-left text-xs" /> Back to Profile
                 </Link>
                 <div className="mb-8">
@@ -78,8 +75,7 @@ export default function History({ orders, submission_groups }: Props) {
                             className="flex-1 px-4 py-3 font-display text-sm font-semibold"
                             style={{
                                 color: tab === key ? 'var(--accent)' : 'var(--muted)',
-                                borderBottom:
-                                    tab === key ? '2px solid var(--accent)' : '2px solid transparent',
+                                borderBottom: tab === key ? '2px solid var(--accent)' : '2px solid transparent',
                                 marginBottom: -2,
                             }}
                         >
@@ -99,9 +95,7 @@ export default function History({ orders, submission_groups }: Props) {
                             orders.data.map((order) => (
                                 <div key={order.id} className="glass-card mb-3 rounded-[14px] px-6 py-5">
                                     <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-                                        <span className="font-display font-bold text-brand-400">
-                                            {order.order_id}
-                                        </span>
+                                        <span className="font-display font-bold text-brand-400">{order.order_id}</span>
                                         <span
                                             className="rounded-full px-2.5 py-0.5 text-[0.7rem] font-bold tracking-wide uppercase"
                                             style={STATUS_STYLES[order.status] ?? STATUS_STYLES.pending}

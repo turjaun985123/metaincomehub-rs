@@ -1,7 +1,7 @@
 use laravel::model::{BelongsTo, HasMany, model};
 use laravel::numeric::Decimal;
-use laravel::time::civil::{Date, Time};
 use laravel::time::Timestamp;
+use laravel::time::civil::{Date, Time};
 
 #[model(table = "submission_sessions")]
 pub struct SubmissionSession {
@@ -42,11 +42,7 @@ impl SubmissionSession {
         if self.open_time <= self.close_time {
             return today;
         }
-        if now >= self.open_time {
-            today.tomorrow()
-        } else {
-            today
-        }
+        if now >= self.open_time { today.tomorrow() } else { today }
     }
 }
 

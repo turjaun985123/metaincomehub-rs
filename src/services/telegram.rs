@@ -120,9 +120,7 @@ pub fn verify_init_data(init_data: &str, bot_token: &str, now_unix: i64) -> Opti
 /// Source `get_or_create_telegram_user`: Django user `tg_<id>` with an
 /// unusable password maps to a framework user with the synthetic email
 /// `tg_<id>@telegram.local` and a random (never used) password.
-pub async fn get_or_create_telegram_user(
-    data: &TelegramUserData,
-) -> laravel::Result<(User, TelegramProfile, bool)> {
+pub async fn get_or_create_telegram_user(data: &TelegramUserData) -> laravel::Result<(User, TelegramProfile, bool)> {
     if let Some(profile) = TelegramProfile::query()
         .filter(TelegramProfile::telegram_id.eq(data.id))
         .first()
@@ -152,9 +150,7 @@ pub async fn get_or_create_telegram_user(
     }
 
     let name = if !data.first_name.is_empty() {
-        format!("{} {}", data.first_name, data.last_name)
-            .trim()
-            .to_string()
+        format!("{} {}", data.first_name, data.last_name).trim().to_string()
     } else if !data.username.is_empty() {
         data.username.clone()
     } else {
@@ -304,13 +300,8 @@ mod tests {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        let encoded_user = user
-            .replace('%', "%25")
-            .replace('&', "%26")
-            .replace('=', "%3D");
-        format!(
-            "query_id=AAHdF6IQAAAAAN0XohDhrOrc&user={encoded_user}&auth_date={auth_date}&hash={hash}"
-        )
+        let encoded_user = user.replace('%', "%25").replace('&', "%26").replace('=', "%3D");
+        format!("query_id=AAHdF6IQAAAAAN0XohDhrOrc&user={encoded_user}&auth_date={auth_date}&hash={hash}")
     }
 
     #[test]

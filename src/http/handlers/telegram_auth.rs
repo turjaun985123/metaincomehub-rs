@@ -71,13 +71,9 @@ pub async fn tg_login(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let Some(user_data) = telegram::verify_init_data(&init_data, telegram_config.bot_token(), now_unix)
-    else {
+    let Some(user_data) = telegram::verify_init_data(&init_data, telegram_config.bot_token(), now_unix) else {
         return Ok(if is_json {
-            json_response(
-                403,
-                json!({ "ok": false, "error": "Invalid or expired init data" }),
-            )
+            json_response(403, json!({ "ok": false, "error": "Invalid or expired init data" }))
         } else {
             Redirect::to("/require-telegram/").into_response()
         });
@@ -121,10 +117,7 @@ pub async fn profile(user: Authenticated<User>) -> laravel::Result<Page> {
         .await?
         .ok_or_else(|| laravel::Error::msg("telegram profile missing"))?;
 
-    let orders_count = Order::query()
-        .filter(Order::user_id.eq(user.id as i64))
-        .count()
-        .await?;
+    let orders_count = Order::query().filter(Order::user_id.eq(user.id as i64)).count().await?;
     let submissions_count = Submission::query()
         .filter(Submission::user_id.eq(user.id as i64))
         .count()
@@ -152,13 +145,12 @@ pub async fn history(user: Authenticated<User>) -> laravel::Result<Page> {
         .get()
         .await?;
 
-    let session_titles: std::collections::HashMap<i64, String> =
-        crate::models::SubmissionSession::query()
-            .get()
-            .await?
-            .into_iter()
-            .map(|s| (s.id, s.title))
-            .collect();
+    let session_titles: std::collections::HashMap<i64, String> = crate::models::SubmissionSession::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|s| (s.id, s.title))
+        .collect();
 
     let reports = ProcessedReport::query().get().await?;
     let report_keys: std::collections::HashSet<(i64, String)> = reports
@@ -189,10 +181,7 @@ pub async fn history(user: Authenticated<User>) -> laravel::Result<Page> {
             group.file_count += 1;
         } else {
             groups.push(Group {
-                session_title: session_titles
-                    .get(&sub.session_id)
-                    .cloned()
-                    .unwrap_or_default(),
+                session_title: session_titles.get(&sub.session_id).cloned().unwrap_or_default(),
                 session_id: sub.session_id,
                 target_date: date,
                 total_ids: sub.id_count,
@@ -204,8 +193,8 @@ pub async fn history(user: Authenticated<User>) -> laravel::Result<Page> {
     }
     groups.sort_by(|a, b| b.target_date.cmp(&a.target_date));
     for group in &mut groups {
-        group.report_processed = group.total_ok > 0
-            || report_keys.contains(&(group.session_id, group.target_date.clone()));
+        group.report_processed =
+            group.total_ok > 0 || report_keys.contains(&(group.session_id, group.target_date.clone()));
     }
 
     Ok(inertia::render(
