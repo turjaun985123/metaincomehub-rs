@@ -1,7 +1,9 @@
 use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin, coins, home, instagram, links, payments, telegram_auth};
+use crate::http::handlers::{
+    admin, admin_configs, admin_instagram, admin_users, coins, home, instagram, links, payments, telegram_auth,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/", home::index);
@@ -72,6 +74,50 @@ pub fn routes(route: &mut Router) {
         admin::coin_toggle_sender_token,
     );
     route.post("/admin/coins/delete-orders/", admin::coins_delete_orders);
+    route.get("/admin/sessions/", admin_instagram::sessions_index);
+    route.post("/admin/sessions/{id}/toggle/", admin_instagram::session_toggle);
+    route.get("/admin/sessions/new/", admin_instagram::session_create_form);
+    route.post("/admin/sessions/new/", admin_instagram::session_store);
+    route.get("/admin/sessions/{id}/edit/", admin_instagram::session_edit_form);
+    route.post("/admin/sessions/{id}/edit/", admin_instagram::session_update);
+    route.post("/admin/sessions/{id}/delete/", admin_instagram::session_delete);
+    route.get("/admin/sessions/{id}/download/", admin_instagram::download_page);
+    route.get("/admin/sessions/{id}/report/", admin_instagram::report_page);
+    route.post("/admin/sessions/{id}/report/", admin_instagram::report_process);
+    route.get("/admin/submissions/", admin_instagram::submissions_index);
+    route.post(
+        "/admin/submissions/delete-except-last/",
+        admin_instagram::submissions_delete_except_last,
+    );
+    route.get("/admin/users/", admin_users::users_index);
+    route.post("/admin/users/action/", admin_users::profiles_action);
+    route.get("/admin/configs/", admin_configs::configs_index);
+    route.post("/admin/configs/start-message/", admin_configs::start_message_save);
+    route.post("/admin/configs/required/", admin_configs::required_config_save);
+    route.post("/admin/configs/about/", admin_configs::about_config_save);
+    route.post("/admin/configs/home-buttons/", admin_configs::home_button_store);
+    route.post(
+        "/admin/configs/home-buttons/{id}/delete/",
+        admin_configs::home_button_delete,
+    );
+    route.post("/admin/configs/global-methods/", admin_configs::global_method_store);
+    route.post(
+        "/admin/configs/global-methods/{id}/delete/",
+        admin_configs::global_method_delete,
+    );
+    route.post("/admin/configs/apks/", admin_configs::apk_store);
+    route.post("/admin/configs/apks/{id}/delete/", admin_configs::apk_delete);
+    route.post("/admin/configs/work-methods/", admin_configs::work_method_store);
+    route.post(
+        "/admin/configs/work-methods/{id}/delete/",
+        admin_configs::work_method_delete,
+    );
+    route.post("/admin/configs/channels/", admin_configs::channel_store);
+    route.post("/admin/configs/channels/{id}/delete/", admin_configs::channel_delete);
+    route.post("/admin/configs/socials/", admin_configs::social_store);
+    route.post("/admin/configs/socials/{id}/delete/", admin_configs::social_delete);
+    route.post("/admin/configs/reports/", admin_configs::report_store);
+    route.post("/admin/configs/reports/{id}/delete/", admin_configs::report_delete);
     route.get("/admin/broadcast/{id}/", admin::broadcast_show);
     route.post("/admin/broadcast/{id}/send/", admin::broadcast_send);
 

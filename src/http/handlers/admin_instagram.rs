@@ -1,0 +1,889 @@
+//! Custom admin — Instagram sessions & submissions: session CRUD with
+//! column/pricing inlines, activation toggle, submissions download,
+//! payment-report processing, delete-except-last. Ported from
+//! `instagram_work/admin.py` (behaviour) into the bespoke panel.
+
+use std::collections::{BTreeMap, HashSet};
+use std::io::Cursor;
+
+use calamine::Reader;
+use laravel::auth::Authenticated;
+use laravel::config::Section;
+use laravel::http::{Response, UploadedFile};
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::time::civil::{Date, Time};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::config::services::Telegram;
+use crate::models::{
+    GlobalPaymentMethod, SessionColumn, SessionPricingTier, Submission, SubmissionLine, SubmissionSession,
+    TelegramProfile, User,
+};
+use crate::services::telegram;
+
+pub fn require_admin(user: &Authenticated<User>) -> laravel::Result<()> {
+    if user.is_admin {
+        Ok(())
+    } else {
+        Err(laravel::abort(403))
+    }
+}
+
+fn fmt_date(date: &Date) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!(
+        "{} {:02}, {}",
+        MONTHS[(date.month() - 1) as usize],
+        date.day(),
+        date.year()
+    )
+}
+
+fn fmt_time(time: &Time) -> String {
+    let hour = time.hour();
+    let (hour12, ampm) = match hour {
+        0 => (12, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        _ => (hour - 12, "PM"),
+    };
+    format!("{}:{:02} {}", hour12, time.minute(), ampm)
+}
+
+fn today_target(session: &SubmissionSession) -> Date {
+    let now = laravel::now();
+    session.target_date_at(now.date(), now.time())
+}
+
+// ── Sessions ─────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct SessionAdminView {
+    id: i64,
+    title: String,
+    description: String,
+    is_active: bool,
+    is_open: bool,
+    open_time: String,
+    close_time: String,
+    target_date: String,
+    target_count: i64,
+}
+
+pub async fn sessions_index(user: Authenticated<User>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let now = laravel::now();
+    let sessions = SubmissionSession::query()
+        .order_by(SubmissionSession::id.asc())
+        .get()
+        .await?;
+    let mut views = Vec::with_capacity(sessions.len());
+    for session in &sessions {
+        let target = session.target_date_at(now.date(), now.time());
+        let target_count = Submission::query()
+            .filter(Submission::session_id.eq(session.id))
+            .filter(Submission::target_date.eq(target))
+            .count()
+            .await?;
+        views.push(SessionAdminView {
+            id: session.id,
+            title: session.title.clone(),
+            description: session.description.clone(),
+            is_active: session.is_active,
+            is_open: session.is_open_at(now.time()),
+            open_time: fmt_time(&session.open_time),
+            close_time: fmt_time(&session.close_time),
+            target_date: fmt_date(&target),
+            target_count,
+        });
+    }
+    Ok(inertia::render("Admin/Sessions", props! { sessions => views }))
+}
+
+/// Source toggle view: flip is_active, flash the started/stopped message.
+pub async fn session_toggle(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let mut session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let value = !session.is_active;
+    let title = session.title.clone();
+    update!(session { is_active: value }).await?;
+    let status = if value { "started" } else { "stopped (emergency)" };
+    inertia::flash("status", format!("Session \"{title}\" has been {status}."))?;
+    Ok(Redirect::to("/admin/sessions/").into_response())
+}
+
+#[derive(Serialize)]
+struct ColumnFormView {
+    column_type: String,
+    label: String,
+    column_index: i64,
+    is_required: bool,
+    order: i64,
+}
+
+#[derive(Serialize)]
+struct TierFormView {
+    min_count: i64,
+    max_count: Option<i64>,
+    price_per_ok: String,
+}
+
+#[derive(Serialize)]
+struct SessionFormView {
+    id: Option<i64>,
+    title: String,
+    description: String,
+    open_time: String,
+    close_time: String,
+    is_active: bool,
+    columns: Vec<ColumnFormView>,
+    tiers: Vec<TierFormView>,
+}
+
+async fn session_form_view(session: &SubmissionSession) -> laravel::Result<SessionFormView> {
+    let columns = SessionColumn::query()
+        .filter(SessionColumn::session_id.eq(session.id))
+        .order_by(SessionColumn::order.asc())
+        .order_by(SessionColumn::column_index.asc())
+        .get()
+        .await?;
+    let tiers = SessionPricingTier::query()
+        .filter(SessionPricingTier::session_id.eq(session.id))
+        .order_by(SessionPricingTier::min_count.asc())
+        .get()
+        .await?;
+    Ok(SessionFormView {
+        id: Some(session.id),
+        title: session.title.clone(),
+        description: session.description.clone(),
+        open_time: format!("{:02}:{:02}", session.open_time.hour(), session.open_time.minute()),
+        close_time: format!("{:02}:{:02}", session.close_time.hour(), session.close_time.minute()),
+        is_active: session.is_active,
+        columns: columns
+            .iter()
+            .map(|c| ColumnFormView {
+                column_type: c.column_type.clone(),
+                label: c.label.clone(),
+                column_index: c.column_index,
+                is_required: c.is_required,
+                order: c.order,
+            })
+            .collect(),
+        tiers: tiers
+            .iter()
+            .map(|t| TierFormView {
+                min_count: t.min_count,
+                max_count: t.max_count,
+                price_per_ok: t.price_per_ok.to_string(),
+            })
+            .collect(),
+    })
+}
+
+pub async fn session_create_form(user: Authenticated<User>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let view = SessionFormView {
+        id: None,
+        title: String::new(),
+        description: String::new(),
+        open_time: "09:00".to_string(),
+        close_time: "17:00".to_string(),
+        is_active: true,
+        columns: vec![],
+        tiers: vec![],
+    };
+    Ok(inertia::render("Admin/SessionEdit", props! { session => view }))
+}
+
+pub async fn session_edit_form(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let view = session_form_view(&session).await?;
+    Ok(inertia::render("Admin/SessionEdit", props! { session => view }))
+}
+
+#[laravel::input]
+pub struct SessionFormInput {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub open_time: Option<String>,
+    pub close_time: Option<String>,
+    pub is_active: Option<String>,
+    pub columns_json: Option<String>,
+    pub tiers_json: Option<String>,
+}
+
+fn parse_time(raw: Option<&str>, fallback: Time) -> Time {
+    let Some(raw) = raw else { return fallback };
+    let mut parts = raw.trim().split(':');
+    let (Ok(h), Ok(m)) = (
+        parts.next().unwrap_or("0").parse::<i8>(),
+        parts.next().unwrap_or("0").parse::<i8>(),
+    ) else {
+        return fallback;
+    };
+    Time::new(h, m.clamp(0, 59), 0, 0).unwrap_or(fallback)
+}
+
+async fn save_session_children(session_id: i64, input: &SessionFormInput) -> laravel::Result<()> {
+    for column in SessionColumn::query()
+        .filter(SessionColumn::session_id.eq(session_id))
+        .get()
+        .await?
+    {
+        column.delete().await?;
+    }
+    for tier in SessionPricingTier::query()
+        .filter(SessionPricingTier::session_id.eq(session_id))
+        .get()
+        .await?
+    {
+        tier.delete().await?;
+    }
+    if let Some(raw) = input.columns_json.as_deref().filter(|s| !s.trim().is_empty()) {
+        let columns: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+        for column in columns {
+            create!(SessionColumn {
+                session_id,
+                column_type: column["column_type"].as_str().unwrap_or("text").to_string(),
+                label: column["label"].as_str().unwrap_or_default().to_string(),
+                column_index: column["column_index"].as_i64().unwrap_or(0),
+                is_required: column["is_required"].as_bool().unwrap_or(false),
+                order: column["order"].as_i64().unwrap_or(0),
+            })
+            .await?;
+        }
+    }
+    if let Some(raw) = input.tiers_json.as_deref().filter(|s| !s.trim().is_empty()) {
+        let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+        for tier in tiers {
+            let price: laravel::numeric::Decimal = tier["price_per_ok"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_default();
+            create!(SessionPricingTier {
+                session_id,
+                min_count: tier["min_count"].as_i64().unwrap_or(0),
+                max_count: tier["max_count"].as_i64(),
+                price_per_ok: price,
+            })
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn session_store(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let input: SessionFormInput = request.parse()?;
+    let title = input.title.clone().unwrap_or_default().trim().to_string();
+    if title.is_empty() {
+        inertia::flash("error", "Session title is required.")?;
+        return Ok(Redirect::to("/admin/sessions/new/").into_response());
+    }
+    let session = create!(SubmissionSession {
+        title,
+        description: input.description.clone().unwrap_or_default(),
+        open_time: parse_time(input.open_time.as_deref(), Time::new(9, 0, 0, 0).expect("time")),
+        close_time: parse_time(input.close_time.as_deref(), Time::new(17, 0, 0, 0).expect("time")),
+        is_active: input.is_active.as_deref() == Some("true"),
+    })
+    .await?;
+    save_session_children(session.id, &input).await?;
+    inertia::flash("status", "Session created.")?;
+    Ok(Redirect::to("/admin/sessions/").into_response())
+}
+
+pub async fn session_update(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let mut session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let input: SessionFormInput = request.parse()?;
+    let title = input.title.clone().unwrap_or_default().trim().to_string();
+    if title.is_empty() {
+        inertia::flash("error", "Session title is required.")?;
+        return Ok(Redirect::to(format!("/admin/sessions/{id}/edit/")).into_response());
+    }
+    let (open_fallback, close_fallback) = (session.open_time, session.close_time);
+    update!(session {
+        title,
+        description: input.description.clone().unwrap_or_default(),
+        open_time: parse_time(input.open_time.as_deref(), open_fallback),
+        close_time: parse_time(input.close_time.as_deref(), close_fallback),
+        is_active: input.is_active.as_deref() == Some("true"),
+    })
+    .await?;
+    save_session_children(id, &input).await?;
+    inertia::flash("status", "Session updated.")?;
+    Ok(Redirect::to("/admin/sessions/").into_response())
+}
+
+pub async fn session_delete(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    save_session_children(
+        id,
+        &SessionFormInput {
+            title: None,
+            description: None,
+            open_time: None,
+            close_time: None,
+            is_active: None,
+            columns_json: None,
+            tiers_json: None,
+        },
+    )
+    .await?;
+    session.delete().await?;
+    inertia::flash("status", "Session deleted.")?;
+    Ok(Redirect::to("/admin/sessions/").into_response())
+}
+
+// ── Submissions ──────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct SubmissionAdminView {
+    id: i64,
+    username: String,
+    session_title: String,
+    target_date: String,
+    id_count: i64,
+    ok_count: i64,
+    row_count: i64,
+    submitted_at: String,
+}
+
+#[laravel::query]
+pub struct SubmissionsQuery {
+    pub session_id: Option<i64>,
+    pub q: Option<String>,
+}
+
+pub async fn submissions_index(
+    user: Authenticated<User>,
+    Query(query): Query<SubmissionsQuery>,
+) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let mut builder = Submission::query();
+    if let Some(session_id) = query.session_id {
+        builder = builder.filter(Submission::session_id.eq(session_id));
+    }
+    let mut all = builder.order_by(Submission::id.desc()).limit(200).get().await?;
+    if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let needle = q.to_lowercase();
+        all.retain(|s| s.telegram_username.to_lowercase().contains(&needle));
+    }
+    let sessions = SubmissionSession::query().get().await?;
+    let mut views = Vec::with_capacity(all.len());
+    for submission in &all {
+        let row_count = SubmissionLine::query()
+            .filter(SubmissionLine::submission_id.eq(submission.id))
+            .count()
+            .await?;
+        views.push(SubmissionAdminView {
+            id: submission.id,
+            username: submission.telegram_username.clone(),
+            session_title: sessions
+                .iter()
+                .find(|s| s.id == submission.session_id)
+                .map(|s| s.title.clone())
+                .unwrap_or_default(),
+            target_date: fmt_date(&submission.target_date),
+            id_count: submission.id_count,
+            ok_count: submission.ok_count,
+            row_count,
+            submitted_at: telegram::fmt_timestamp(&submission.submitted_at, "%b %d, %Y %H:%M"),
+        });
+    }
+    let session_options: Vec<serde_json::Value> = sessions
+        .iter()
+        .map(|s| json!({ "id": s.id, "title": s.title }))
+        .collect();
+    Ok(inertia::render(
+        "Admin/Submissions",
+        props! {
+            submissions => views,
+            sessions => session_options,
+            session_id => query.session_id,
+            q => query.q.unwrap_or_default(),
+            total_count => Submission::query().count().await?,
+        },
+    ))
+}
+
+#[laravel::input]
+pub struct KeepLastInput {
+    pub keep_last: Option<String>,
+    pub session_id: Option<String>,
+}
+
+/// Source `delete_all_except_last`: keep the newest N submissions
+/// (optionally within one session), delete the rest with their rows
+/// and payments.
+pub async fn submissions_delete_except_last(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let input: KeepLastInput = request.parse()?;
+    let keep_last: i64 = input.keep_last.as_deref().and_then(|v| v.parse().ok()).unwrap_or(-1);
+    if keep_last < 0 {
+        inertia::flash("error", "Please enter a non-negative integer.")?;
+        return Ok(Redirect::to("/admin/submissions/").into_response());
+    }
+    let session_filter: Option<i64> = input.session_id.as_deref().and_then(|v| v.parse().ok());
+
+    let mut builder = Submission::query();
+    if let Some(session_id) = session_filter {
+        builder = builder.filter(Submission::session_id.eq(session_id));
+    }
+    let all = builder.order_by(Submission::id.desc()).get().await?;
+    let total = all.len() as i64;
+    if total <= keep_last {
+        inertia::flash(
+            "error",
+            format!("There are only {total} submissions. Nothing to delete."),
+        )?;
+        return Ok(Redirect::to("/admin/submissions/").into_response());
+    }
+    let doomed: Vec<_> = all.into_iter().skip(keep_last as usize).collect();
+    let mut deleted = 0;
+    for submission in &doomed {
+        for line in SubmissionLine::query()
+            .filter(SubmissionLine::submission_id.eq(submission.id))
+            .get()
+            .await?
+        {
+            line.delete().await?;
+        }
+        for payment in crate::models::SubmissionPayment::query()
+            .filter(crate::models::SubmissionPayment::submission_id.eq(submission.id))
+            .get()
+            .await?
+        {
+            payment.delete().await?;
+        }
+        submission.delete().await?;
+        deleted += 1;
+    }
+    inertia::flash(
+        "status",
+        format!("Successfully deleted {deleted} old submissions (kept last {keep_last})."),
+    )?;
+    Ok(Redirect::to("/admin/submissions/").into_response())
+}
+
+// ── Download + process report (pick-date flows) ─────────────────────
+
+#[laravel::query]
+pub struct PickDateQuery {
+    pub date: Option<String>,
+}
+
+fn parse_date(raw: Option<&str>, fallback: Date) -> Date {
+    raw.and_then(|s| s.parse().ok()).unwrap_or(fallback)
+}
+
+async fn pick_date_page(session: &SubmissionSession, mode: &str) -> Page {
+    let target = today_target(session);
+    inertia::render(
+        "Admin/PickDate",
+        props! {
+            session => json!({ "id": session.id, "title": session.title }),
+            today => target.to_string(),
+            mode => mode.to_string(),
+        },
+    )
+}
+
+pub async fn download_page(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(query): Query<PickDateQuery>,
+) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    if query.date.is_none() {
+        return Ok(pick_date_page(&session, "download").await.into_response());
+    }
+    let target = parse_date(query.date.as_deref(), today_target(&session));
+    let bytes = build_download_workbook(&session, &target).await?;
+    let Some(bytes) = bytes else {
+        inertia::flash("error", "No columns defined for this session.")?;
+        return Ok(Redirect::to(format!("/admin/sessions/{id}/download/")).into_response());
+    };
+    let filename = format!("{}_{}_usernames_only.xlsx", session.title, target);
+    Ok(Response::new(bytes)
+        .with_header(
+            "content-type",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        .with_header("content-disposition", format!("attachment; filename=\"{filename}\"")))
+}
+
+/// Source download view: one workbook of every submitted row for the
+/// date; usernames repeated across submissions are highlighted.
+async fn build_download_workbook(session: &SubmissionSession, target: &Date) -> laravel::Result<Option<Vec<u8>>> {
+    let columns = SessionColumn::query()
+        .filter(SessionColumn::session_id.eq(session.id))
+        .order_by(SessionColumn::order.asc())
+        .order_by(SessionColumn::column_index.asc())
+        .get()
+        .await?;
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let submissions = Submission::query()
+        .filter(Submission::session_id.eq(session.id))
+        .filter(Submission::target_date.eq(*target))
+        .order_by(Submission::id.asc())
+        .get()
+        .await?;
+
+    let header_format = rust_xlsxwriter::Format::new()
+        .set_bold()
+        .set_font_color("FFFFFF")
+        .set_background_color("1F4E79")
+        .set_align(rust_xlsxwriter::FormatAlign::Center);
+    let dup_format = rust_xlsxwriter::Format::new().set_background_color("FFD7D7");
+
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Submissions").expect("sheet name");
+    let mut widths: Vec<usize> = columns.iter().map(|c| c.label.len()).collect();
+    for (ci, column) in columns.iter().enumerate() {
+        sheet
+            .write_string_with_format(0, ci as u16, column.label.clone(), &header_format)
+            .expect("header write");
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut row_num: u32 = 1;
+    for submission in &submissions {
+        let lines = SubmissionLine::query()
+            .filter(SubmissionLine::submission_id.eq(submission.id))
+            .order_by(SubmissionLine::id.asc())
+            .get()
+            .await?;
+        for line in &lines {
+            let lower = line.username.to_lowercase();
+            let dup = seen.contains(&lower);
+            seen.insert(lower);
+            for (ci, column) in columns.iter().enumerate() {
+                let value = line
+                    .row_data
+                    .get(&column.label)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                widths[ci] = widths[ci].max(value.len());
+                if dup {
+                    sheet
+                        .write_string_with_format(row_num, ci as u16, value, &dup_format)
+                        .expect("row write");
+                } else {
+                    sheet.write_string(row_num, ci as u16, value).expect("row write");
+                }
+            }
+            row_num += 1;
+        }
+    }
+    for (ci, width) in widths.iter().enumerate() {
+        sheet
+            .set_column_width(ci as u16, (*width + 4).min(40) as f64)
+            .expect("width");
+    }
+    Ok(Some(workbook.save_to_buffer().unwrap_or_default()))
+}
+
+pub async fn report_page(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    Ok(pick_date_page(&session, "report").await)
+}
+
+#[laravel::input]
+pub struct ReportInput {
+    pub ok_file: Option<UploadedFile>,
+    pub target_date: Option<String>,
+}
+
+/// Source process-report view: match an OK list (.txt lines or .xlsx
+/// cells) against the date's rows, set is_ok/ok_count, pay by pricing
+/// tier, send each earner a Telegram payment report, and return the
+/// payment-report workbook as the download.
+pub async fn report_process(
+    user: Authenticated<User>,
+    telegram_config: Section<Telegram>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let input: ReportInput = request.parse()?;
+    let back = format!("/admin/sessions/{id}/report/");
+    let Some(file) = input.ok_file else {
+        inertia::flash("error", "Please upload a file.")?;
+        return Ok(Redirect::to(back).into_response());
+    };
+    let target = parse_date(input.target_date.as_deref(), today_target(&session));
+    let file_name = file.client_name().to_lowercase();
+    let bytes = file.bytes().await?;
+
+    let mut ok_usernames: HashSet<String> = HashSet::new();
+    if file_name.ends_with(".txt") {
+        let text = String::from_utf8_lossy(&bytes);
+        for line in text.lines() {
+            let name = line.trim();
+            if !name.is_empty() {
+                ok_usernames.insert(name.to_lowercase());
+            }
+        }
+    } else if file_name.ends_with(".xlsx") {
+        let Ok(mut workbook) = calamine::open_workbook_auto_from_rs(Cursor::new(bytes)) else {
+            inertia::flash("error", "Could not read the Excel file.")?;
+            return Ok(Redirect::to(back).into_response());
+        };
+        let sheet_name = workbook.sheet_names().first().cloned().unwrap_or_default();
+        if let Ok(range) = workbook.worksheet_range(&sheet_name) {
+            for row in range.rows() {
+                for cell in row {
+                    let value = match cell {
+                        calamine::Data::String(s) => s.trim().to_string(),
+                        calamine::Data::Int(i) => i.to_string(),
+                        calamine::Data::Float(f) => f.to_string(),
+                        _ => String::new(),
+                    };
+                    if !value.is_empty() {
+                        ok_usernames.insert(value.to_lowercase());
+                    }
+                }
+            }
+        }
+    } else {
+        inertia::flash("error", "Only .txt or .xlsx files are accepted.")?;
+        return Ok(Redirect::to(back).into_response());
+    }
+
+    // Reset, then re-mark (re-processing is idempotent, like the source).
+    let submissions = Submission::query()
+        .filter(Submission::session_id.eq(session.id))
+        .filter(Submission::target_date.eq(target))
+        .order_by(Submission::id.asc())
+        .get()
+        .await?;
+    for submission in &submissions {
+        for mut line in SubmissionLine::query()
+            .filter(SubmissionLine::submission_id.eq(submission.id))
+            .get()
+            .await?
+        {
+            if line.is_ok {
+                update!(line { is_ok: false }).await?;
+            }
+        }
+        if submission.ok_count != 0
+            && let Some(mut fresh) = Submission::find(submission.id).await?
+        {
+            update!(fresh { ok_count: 0 }).await?;
+        }
+    }
+
+    // Aggregate per telegram_username: payments (number -> method names,
+    // first-seen order) and OK counts; remember chat ids for reports.
+    struct UserAgg {
+        payments: Vec<(String, String)>, // (number, method name)
+        ok_count: i64,
+        chat_id: Option<i64>,
+    }
+    let mut users: BTreeMap<String, UserAgg> = BTreeMap::new();
+    let globals = GlobalPaymentMethod::query()
+        .filter(GlobalPaymentMethod::is_active.eq(true))
+        .order_by(GlobalPaymentMethod::name.asc())
+        .get()
+        .await?;
+    let method_names: Vec<String> = globals.iter().map(|g| g.name.clone()).collect();
+
+    for submission in &submissions {
+        let entry = users.entry(submission.telegram_username.clone()).or_insert(UserAgg {
+            payments: vec![],
+            ok_count: 0,
+            chat_id: None,
+        });
+        if let Some(uid) = submission.user_id
+            && entry.chat_id.is_none()
+            && let Some(profile) = TelegramProfile::query()
+                .filter(TelegramProfile::user_id.eq(uid))
+                .first()
+                .await?
+        {
+            entry.chat_id = Some(profile.telegram_id);
+        }
+        let payments = crate::models::SubmissionPayment::query()
+            .filter(crate::models::SubmissionPayment::submission_id.eq(submission.id))
+            .get()
+            .await?;
+        for payment in &payments {
+            let method_name = globals
+                .iter()
+                .find(|g| g.id == payment.payment_method_id)
+                .map(|g| g.name.clone())
+                .unwrap_or_default();
+            let pair = (payment.payment_number.clone(), method_name);
+            if !entry.payments.contains(&pair) {
+                entry.payments.push(pair);
+            }
+        }
+        let mut sub_ok: i64 = 0;
+        for mut line in SubmissionLine::query()
+            .filter(SubmissionLine::submission_id.eq(submission.id))
+            .get()
+            .await?
+        {
+            if ok_usernames.contains(&line.username.trim().to_lowercase()) {
+                update!(line { is_ok: true }).await?;
+                sub_ok += 1;
+            }
+        }
+        entry.ok_count += sub_ok;
+        if let Some(mut fresh) = Submission::find(submission.id).await? {
+            update!(fresh { ok_count: sub_ok }).await?;
+        }
+    }
+
+    // Pricing: highest tier whose min_count the OK count reaches.
+    let tiers = SessionPricingTier::query()
+        .filter(SessionPricingTier::session_id.eq(session.id))
+        .order_by(SessionPricingTier::min_count.asc())
+        .get()
+        .await?;
+    let price_for = |count: i64| -> laravel::numeric::Decimal {
+        let mut price = laravel::numeric::Decimal::default();
+        for tier in &tiers {
+            if count >= tier.min_count {
+                price = tier.price_per_ok.clone();
+            }
+        }
+        price
+    };
+
+    // Payment-report workbook.
+    let header_format = rust_xlsxwriter::Format::new()
+        .set_bold()
+        .set_font_color("000000")
+        .set_background_color("1F4E79")
+        .set_align(rust_xlsxwriter::FormatAlign::Center);
+    let zebra = rust_xlsxwriter::Format::new().set_background_color("FFFFFF");
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Payment Report").expect("sheet name");
+    let mut headers = vec!["Telegram Username".to_string()];
+    headers.extend(method_names.iter().cloned());
+    headers.extend([
+        "Total OK".to_string(),
+        "Rate/OK".to_string(),
+        "Total Payment".to_string(),
+    ]);
+    for (ci, header) in headers.iter().enumerate() {
+        sheet
+            .write_string_with_format(0, ci as u16, header.clone(), &header_format)
+            .expect("header");
+    }
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
+    let mut row_num: u32 = 1;
+    for (username, agg) in &users {
+        let rate = price_for(agg.ok_count);
+        let total = rate.clone() * laravel::numeric::Decimal::from(agg.ok_count);
+        // method name -> numbers (first-seen order)
+        let mut by_method: Vec<(String, Vec<String>)> = Vec::new();
+        for (number, method) in &agg.payments {
+            if let Some(slot) = by_method.iter_mut().find(|(m, _)| m == method) {
+                if !slot.1.contains(number) {
+                    slot.1.push(number.clone());
+                }
+            } else {
+                by_method.push((method.clone(), vec![number.clone()]));
+            }
+        }
+        let mut values: Vec<String> = vec![username.clone()];
+        for name in &method_names {
+            let numbers = by_method
+                .iter()
+                .find(|(m, _)| m == name)
+                .map(|(_, nums)| nums.join(", "))
+                .unwrap_or_default();
+            values.push(numbers);
+        }
+        values.push(agg.ok_count.to_string());
+        values.push(rate.to_string());
+        values.push(total.to_string());
+        for (ci, value) in values.iter().enumerate() {
+            widths[ci] = widths[ci].max(value.len());
+            if row_num % 2 == 0 {
+                sheet
+                    .write_string_with_format(row_num, ci as u16, value.clone(), &zebra)
+                    .expect("row");
+            } else {
+                sheet.write_string(row_num, ci as u16, value.clone()).expect("row");
+            }
+        }
+        row_num += 1;
+    }
+    for (ci, width) in widths.iter().enumerate() {
+        sheet
+            .set_column_width(ci as u16, (*width + 4).min(35) as f64)
+            .expect("width");
+    }
+    let report_bytes = workbook.save_to_buffer().unwrap_or_default();
+
+    // Telegram payment reports to earners.
+    let bot_token = telegram_config.bot_token().to_string();
+    if !bot_token.is_empty() {
+        let mut sent = 0;
+        for agg in users.values() {
+            if agg.ok_count > 0
+                && let Some(chat_id) = agg.chat_id
+            {
+                let rate = price_for(agg.ok_count);
+                let total = rate.clone() * laravel::numeric::Decimal::from(agg.ok_count);
+                let payments: Vec<(String, String)> = agg
+                    .payments
+                    .iter()
+                    .map(|(number, method)| (method.clone(), number.clone()))
+                    .collect();
+                if telegram::send_user_payment_report(
+                    &bot_token,
+                    chat_id,
+                    &session.title,
+                    &target.to_string(),
+                    agg.ok_count,
+                    &rate.to_string(),
+                    &total.to_string(),
+                    &payments,
+                )
+                .await
+                {
+                    sent += 1;
+                }
+            }
+        }
+        if sent > 0 {
+            // The source flashes this; the response is the file download,
+            // so the count is only observable in logs there too.
+            eprintln!("payment reports sent to {sent} user(s)");
+        }
+    }
+
+    let filename = format!("{}_{}_payment_report.xlsx", session.title, target);
+    Ok(Response::new(report_bytes)
+        .with_header(
+            "content-type",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        .with_header("content-disposition", format!("attachment; filename=\"{filename}\"")))
+}

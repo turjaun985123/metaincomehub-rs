@@ -1,4 +1,7 @@
 pub mod admin;
+pub mod admin_configs;
+pub mod admin_instagram;
+pub mod admin_users;
 pub mod bot_admin;
 pub mod coins;
 pub mod home;

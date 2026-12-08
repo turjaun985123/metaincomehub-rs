@@ -79,8 +79,8 @@ Legend: [x] shipped+CI-green · [ ] pending wave · [L] live-proof only
   `admin/coins/order/<order_id>/quick-action/`, bulk approve/cancel, delete approved/cancelled
 - [ ] Instagram: process-report flow (pick-date → process-report, 700-line template behaviour),
   delete-except-last confirmation flow, ProcessedReport list
-- [ ] Users/TelegramProfiles: ban/unban, suspend 1h/6h/24h/7d actions; BotStartMessage singleton edit
-- [ ] Singletons: TelegramRequiredConfig, AboutUsConfig
+- [x] Users/TelegramProfiles: ban/unban, suspend 1h/6h/24h/7d actions; BotStartMessage singleton edit
+- [x] Singletons: TelegramRequiredConfig, AboutUsConfig
 
 ## Models → migrations (Wave 2, shipped in foundation migration)
 [x] users/sessions (scaffold) · home_buttons · global_payment_methods · user_payment_methods (unique user+method)
@@ -117,9 +117,12 @@ improvement over source, same visual theme).
   detail, quick-action endpoint at the source URL with the source JSON contract, bulk
   approve/cancel with buyer notifications, coin CRUD with price-tier/receiver inlines,
   toggle-sender-token, delete approved/cancelled orders per coin, coin photos (Wave 4.5).
-- Wave 8b: custom admin part 2 — sessions/submissions (download + process report +
-  delete-except-last), users/profiles ban/suspend, singleton configs + remaining CRUDs.
-  Then the theme fidelity pass. Gaps roll forward without asking.
+- Wave 8b: custom admin part 2 — sessions CRUD + toggle, submissions list +
+  delete-except-last, pick-date download (xlsx, duplicate highlighting) and
+  process-report (OK-list matching, tier pricing, Telegram payment reports,
+  report workbook), users/profiles ban/unban/suspend with the source field
+  semantics, singleton configs, home-button/global-method/link CRUDs, manual
+  ProcessedReport marks. Remaining: theme fidelity pass. Gaps roll forward.
 
 ## Live-only features (post-zip updates — same-to-same requirements)
 

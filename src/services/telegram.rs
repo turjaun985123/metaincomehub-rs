@@ -378,6 +378,50 @@ pub async fn notify_order_status(bot_token: &str, order: &crate::models::Order) 
     send_order_status_notification(bot_token, profile.as_ref().map(|p| p.telegram_id), &parts).await
 }
 
+/// Source `send_user_payment_report`: the personal payment report sent
+/// after an admin processes a session report. Markdown (v1) format.
+/// Returns true on success.
+pub async fn send_user_payment_report(
+    bot_token: &str,
+    chat_id: i64,
+    session_title: &str,
+    target_date: &str,
+    ok_count: i64,
+    rate: &str,
+    total: &str,
+    payments: &[(String, String)],
+) -> bool {
+    if bot_token.is_empty() {
+        return false;
+    }
+    let payment_lines = if payments.is_empty() {
+        "  _No payment methods_".to_string()
+    } else {
+        payments
+            .iter()
+            .map(|(method, number)| format!("  {}: `{}`", escape_md_v1(method), escape_md_v1(number)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let text = format!(
+        "📊 *Payment Report*\n━━━━━━━━━━━━━━━━━━━━\n📋 *Session:* {}\n📅 *Date:* {}\n\n✅ *Approved IDs:* {}\n💵 *Rate:* ৳{} per ID\n💰 *Total Payment:* ৳{}\n\n💳 *Payment Methods:*\n{}\n━━━━━━━━━━━━━━━━━━━━\n_Thank you for your work! 🎉_",
+        escape_md_v1(session_title),
+        target_date,
+        ok_count,
+        rate,
+        total,
+        payment_lines
+    );
+    let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
+    match client::post(&url)
+        .json(serde_json::json!({ "chat_id": chat_id, "text": text, "parse_mode": "Markdown" }))
+        .await
+    {
+        Ok(response) => response.successful(),
+        Err(_) => false,
+    }
+}
+
 pub async fn answer_callback(bot_token: &str, callback_id: &str, text: &str) -> laravel::Result<()> {
     let _ = bot_api(
         bot_token,

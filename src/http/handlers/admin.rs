@@ -697,7 +697,7 @@ pub async fn coin_delete(user: Authenticated<User>, Params(id): Params<i64>) -> 
         .filter(crate::models::Order::coin_id.eq(id))
         .get()
         .await?;
-    for order in &orders {
+    for order in orders {
         for payment in crate::models::OrderPayment::query()
             .filter(crate::models::OrderPayment::order_id.eq(order.id))
             .get()
@@ -765,7 +765,7 @@ pub async fn coins_delete_orders(user: Authenticated<User>, request: Request) ->
             .filter(crate::models::Order::status.eq(status.clone()))
             .get()
             .await?;
-        for order in &orders {
+        for order in orders {
             for payment in crate::models::OrderPayment::query()
                 .filter(crate::models::OrderPayment::order_id.eq(order.id))
                 .get()
