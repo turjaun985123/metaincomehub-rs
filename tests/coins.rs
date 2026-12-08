@@ -71,8 +71,12 @@ async fn calculate_price_rejects_out_of_range_amounts(app: Application) {
 
 #[laravel::test]
 async fn webhook_rejects_invalid_json(app: Application) {
+    // Sent as text/plain: with an application/json content type the
+    // framework itself rejects the malformed body (400) before the
+    // handler runs; the handler's own bad-JSON contract is what the
+    // source defines and what is asserted here.
     app.post("/coins/telegram/webhook/")
-        .header("content-type", "application/json")
+        .header("content-type", "text/plain")
         .body("not json")
         .await
         .assert_status(400)
