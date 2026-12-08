@@ -280,6 +280,51 @@ pub async fn edit_message_text(
     Ok(())
 }
 
+/// Source `send_excel_to_group`: forward a submission workbook to the
+/// Instagram group (GROUP_CHAT_ID2) via sendDocument, Markdown caption.
+/// Files over 50 MB are skipped (source behaviour). Best-effort.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_excel_to_group(
+    bot_token: &str,
+    group_chat_id2: Option<&str>,
+    file_bytes: Vec<u8>,
+    file_name: &str,
+    display_name: &str,
+    telegram_id: Option<i64>,
+    session_title: &str,
+    target_date: &str,
+    id_count: i64,
+) {
+    let Some(group) = group_chat_id2.filter(|g| !g.is_empty()) else {
+        return;
+    };
+    if bot_token.is_empty() || file_bytes.len() > 50 * 1024 * 1024 {
+        return;
+    }
+    let tg_line = telegram_id.map(|id| format!("\n🆔 *ID:* `{id}`")).unwrap_or_default();
+    let caption = format!(
+        "📄 *Excel Submission*\n👤 *User:* {}{}\n📋 *Session:* {}\n📅 *Date:* {}\n🔢 *IDs:* {}",
+        escape_md_v1(display_name),
+        tg_line,
+        escape_md_v1(session_title),
+        target_date,
+        id_count
+    );
+    let url = format!("https://api.telegram.org/bot{bot_token}/sendDocument");
+    let _ = client::post(&url)
+        .form([
+            ("chat_id", group.to_string()),
+            ("caption", caption),
+            ("parse_mode", "Markdown".to_string()),
+        ])
+        .attach(
+            "document",
+            client::Attachment::from_data(file_bytes, file_name.to_string())
+                .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        )
+        .await;
+}
+
 pub async fn answer_callback(bot_token: &str, callback_id: &str, text: &str) -> laravel::Result<()> {
     let _ = bot_api(
         bot_token,

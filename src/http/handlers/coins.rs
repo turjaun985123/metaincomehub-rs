@@ -118,13 +118,13 @@ async fn active_coin(id: i64) -> laravel::Result<Coin> {
 }
 
 async fn tier_for(coin_id: i64, amount: i64) -> laravel::Result<Option<PriceTier>> {
-    Ok(PriceTier::query()
+    PriceTier::query()
         .filter(PriceTier::coin_id.eq(coin_id))
         .filter(PriceTier::min_amount.le(amount))
         .filter(PriceTier::max_amount.ge(amount))
         .order_by(PriceTier::min_amount.asc())
         .first()
-        .await?)
+        .await
 }
 
 /// Source `coins_home`: active coins ordered by display order, with tiers

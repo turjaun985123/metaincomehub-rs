@@ -1,7 +1,7 @@
 use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin, coins, home, telegram_auth};
+use crate::http::handlers::{admin, coins, home, instagram, telegram_auth};
 
 pub fn routes(route: &mut Router) {
     route.get("/", home::index);
@@ -27,6 +27,11 @@ pub fn routes(route: &mut Router) {
     route.post("/coins/{id}/order/submit/", coins::submit_order);
     route.get("/coins/order/{order_id}/success/", coins::success);
     route.get("/coins/order/{order_id}/screenshot/", coins::screenshot_proxy);
+
+    route.get("/instagram-work/", instagram::index);
+    route.get("/instagram-work/submit/{id}/used-methods/", instagram::used_methods);
+    route.get("/instagram-work/submit/{id}/", instagram::submit_form);
+    route.post("/instagram-work/submit/{id}/", instagram::submit_store);
 
     // Custom admin panel (is_admin-gated inside the handlers)
     route.get("/admin/coins/", admin::coins_index);

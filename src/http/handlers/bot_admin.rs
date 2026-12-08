@@ -21,11 +21,11 @@ fn now() -> Timestamp {
 }
 
 pub async fn valid_session(telegram_id: i64) -> laravel::Result<Option<BotAdminSession>> {
-    Ok(BotAdminSession::query()
+    BotAdminSession::query()
         .filter(BotAdminSession::telegram_id.eq(telegram_id))
         .filter(BotAdminSession::expires_at.gt(now()))
         .first()
-        .await?)
+        .await
 }
 
 async fn reply(bot_token: &str, chat_id: i64, text: &str) -> laravel::Result<()> {

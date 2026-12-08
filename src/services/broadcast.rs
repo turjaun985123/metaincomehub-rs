@@ -67,12 +67,12 @@ pub async fn send_one(bot_token: &str, chat_id: i64, text: &str) -> SendOutcome 
 /// The broadcast audience: every profile that started the bot, excluding
 /// banned users and profiles already known to be unreachable.
 pub async fn audience() -> laravel::Result<Vec<TelegramProfile>> {
-    Ok(TelegramProfile::query()
+    TelegramProfile::query()
         .filter(TelegramProfile::is_banned.eq(false))
         .filter(TelegramProfile::bot_blocked.eq(false))
         .order_by(TelegramProfile::id.asc())
         .get()
-        .await?)
+        .await
 }
 
 /// Create a broadcast plus one `queued` delivery row per audience member

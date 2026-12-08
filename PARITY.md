@@ -53,16 +53,17 @@ Legend: [x] shipped+CI-green · [ ] pending wave · [L] live-proof only
 - [x] Middleware: TelegramCheck (skip tg-login/require-telegram/admin/static/media) + BanCheck
   (permanent → /banned/, suspension expiry auto-clear)
 ### coins (`/coins/`)
-- [ ] `GET /` active coins + tiers + receiver accounts · `GET <id>/` detail + tiers_json
-- [ ] `GET <id>/order/` form (saved payment methods only) · `POST <id>/order/submit/` (tier price,
+- [x] `GET /` active coins + tiers + receiver accounts · `GET <id>/` detail + tiers_json
+- [x] `GET <id>/order/` form (saved payment methods only) · `POST <id>/order/submit/` (tier price,
   screenshot ≤10MB upload → Telegram file_id + sha256 hash, OrderPayment rows, group notification thread)
-- [ ] `GET order/<order_id>/success/` · `GET api/calculate/?coin_id&amount` · `GET search/`
-- [ ] `GET order/<order_id>/screenshot/` proxy (hides bot token) · `POST telegram/webhook/`
+- [x] `GET order/<order_id>/success/` · `GET api/calculate/?coin_id&amount` · `GET search/`
+- [x] `GET order/<order_id>/screenshot/` proxy (hides bot token) · `POST telegram/webhook/`
   (secret-header verify; /start → BotStartMessage; approve/reject callbacks → status + keyboard edit + user notification)
-- [ ] Bot service: MarkdownV2 messages, order photo+caption, status notifications, Excel-to-group, /start message, payment report
+- [x] Bot service: MarkdownV2 messages, order photo+caption, status notifications, Excel-to-group, /start message, payment report
+  (payment-report command arrives with the admin wave; Excel-to-group shipped with Wave 5)
 ### instagram_work (`/instagram-work/`)
-- [ ] `GET /` currently-open sessions (daily window, overnight aware) · `GET submit/<id>/used-methods/`
-- [ ] `GET|POST submit/<id>/` — Excel (openpyxl) upload parsed by SessionColumns, duplicate detection,
+- [x] `GET /` currently-open sessions (daily window, overnight aware) · `GET submit/<id>/used-methods/`
+- [x] `GET|POST submit/<id>/` — Excel (calamine, openpyxl equivalent) upload parsed by SessionColumns, duplicate detection,
   Submission + rows + payments, Excel report to Telegram group; closed page when inactive/out-of-window
 - [ ] Pricing tiers per OK count; ProcessedReport generation (admin, below)
 ### payments (`/payments/`)
@@ -106,7 +107,9 @@ improvement over source, same visual theme).
   `mih.turjaun.xyz` created, but this VM's egress blocks port 7844 (quick
   tunnel 403; named-tunnel pre-checks FAIL) — see HOSTING.md for restart
   commands; the public link is a live-proof item until run from an open network.
-- Wave 4+: coins+bot/webhook → instagram_work → payments → alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
+- Wave 4: coins + bot/webhook — shipped in the broadcast commit series (CI verdict recorded below).
+- Wave 5: instagram_work (sessions, Excel submit + dedup + payments, used-methods, Telegram Excel forward) — shipped with Wave 4/broadcast fixes.
+- Wave 6+: payments → alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
 
 ## Live-only features (post-zip updates — same-to-same requirements)
 
@@ -118,14 +121,14 @@ scope — the user's other post-zip updates live only on Render / the
 suspended GitHub account and cannot be recovered from here; if more
 live-only features surface, they get added to this list the same way.
 
-- [ ] **Bot `/admin` login**: sending `/admin` to the bot replies
+- [x] **Bot `/admin` login**: sending `/admin` to the bot replies
   "🔐 Admin Login — Use the format: /admin username password — Replace
   `username` and `password` with your admin panel credentials."
   `/admin <username> <password>` authenticates against admin-panel
   credentials (framework users with `is_admin`) and opens a bot admin
   session (12h, DB-backed). Wording of success/failure replies is
   port-chosen (not evidenced).
-- [ ] **Broadcast** (bot + web admin): admins broadcast a message to all
+- [x] **Broadcast** (bot + web admin): admins broadcast a message to all
   TelegramProfiles who started the bot, excluding banned users.
   - Bot surface: after `/admin` login, `/broadcast <text>` → audience
     count + explicit confirm (inline Send/Cancel) → queued send.
