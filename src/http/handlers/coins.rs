@@ -1,0 +1,733 @@
+//! `coins/views.py` + `coins/telegram_webhook.py`: store pages, order
+//! submit pipeline, price calculator, order search, screenshot proxy and
+//! the Telegram webhook (approve/reject callbacks).
+
+use laravel::auth::Authenticated;
+use laravel::config::Section;
+use laravel::http::{Response, UploadedFile};
+use laravel::inertia::{self, Page, props};
+use laravel::model::create;
+use laravel::numeric::Decimal;
+use laravel::prelude::*;
+use serde::Serialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::config::services::Telegram;
+use crate::models::{
+    Coin, GlobalPaymentMethod, Order, OrderPayment, PriceTier, ReceiverAccount, TelegramProfile, User,
+    UserPaymentMethod, generate_order_id,
+};
+use crate::services::telegram::{self, OrderMessageParts};
+
+const SCREENSHOT_MAX_SIZE: usize = 10 * 1024 * 1024;
+
+fn json_response(status: u16, body: serde_json::Value) -> Response {
+    Response::new(body.to_string())
+        .with_status(status)
+        .with_header("content-type", "application/json")
+}
+
+fn decimal_f64(value: &Decimal) -> f64 {
+    value.to_string().parse::<f64>().unwrap_or(0.0)
+}
+
+#[derive(Serialize)]
+struct TierView {
+    id: i64,
+    min_amount: i64,
+    max_amount: i64,
+    price_per_k: String,
+    price_per_k_value: f64,
+    display_range: String,
+}
+
+impl From<&PriceTier> for TierView {
+    fn from(tier: &PriceTier) -> Self {
+        Self {
+            id: tier.id,
+            min_amount: tier.min_amount,
+            max_amount: tier.max_amount,
+            price_per_k: tier.price_per_k.to_string(),
+            price_per_k_value: decimal_f64(&tier.price_per_k),
+            display_range: tier.display_range(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ReceiverView {
+    id: i64,
+    username: String,
+    note: String,
+}
+
+#[derive(Serialize)]
+struct CoinView {
+    id: i64,
+    name: String,
+    description: String,
+    require_sender_token: bool,
+    sender_token_label: String,
+    tiers: Vec<TierView>,
+    receiver_accounts: Vec<ReceiverView>,
+}
+
+async fn coin_views(coins: &[Coin]) -> laravel::Result<Vec<CoinView>> {
+    let mut views = Vec::with_capacity(coins.len());
+    for coin in coins {
+        let tiers = PriceTier::query()
+            .filter(PriceTier::coin_id.eq(coin.id))
+            .order_by(PriceTier::min_amount.asc())
+            .get()
+            .await?;
+        let receivers = ReceiverAccount::query()
+            .filter(ReceiverAccount::coin_id.eq(coin.id))
+            .get()
+            .await?;
+        views.push(CoinView {
+            id: coin.id,
+            name: coin.name.clone(),
+            description: coin.description.clone(),
+            require_sender_token: coin.require_sender_token,
+            sender_token_label: coin.sender_token_label.clone(),
+            tiers: tiers.iter().map(TierView::from).collect(),
+            receiver_accounts: receivers
+                .iter()
+                .map(|r| ReceiverView {
+                    id: r.id,
+                    username: r.username.clone(),
+                    note: r.note.clone(),
+                })
+                .collect(),
+        });
+    }
+    Ok(views)
+}
+
+async fn active_coin(id: i64) -> laravel::Result<Coin> {
+    Coin::query()
+        .filter(Coin::id.eq(id))
+        .filter(Coin::is_active.eq(true))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn tier_for(coin_id: i64, amount: i64) -> laravel::Result<Option<PriceTier>> {
+    Ok(PriceTier::query()
+        .filter(PriceTier::coin_id.eq(coin_id))
+        .filter(PriceTier::min_amount.lte(amount))
+        .filter(PriceTier::max_amount.gte(amount))
+        .order_by(PriceTier::min_amount.asc())
+        .first()
+        .await?)
+}
+
+/// Source `coins_home`: active coins ordered by display order, with tiers
+/// and receiver accounts.
+pub async fn index(_user: Authenticated<User>) -> laravel::Result<Page> {
+    let coins = Coin::query()
+        .filter(Coin::is_active.eq(true))
+        .order_by(Coin::order.asc())
+        .get()
+        .await?;
+    let coins = coin_views(&coins).await?;
+    Ok(inertia::render("Coins/Home", props! { coins }))
+}
+
+/// Source `coin_detail`.
+pub async fn detail(_user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    let coin = active_coin(id).await?;
+    let coins = coin_views(&[coin]).await?;
+    let coin = coins.into_iter().next().ok_or_else(|| laravel::abort(404))?;
+    Ok(inertia::render("Coins/Detail", props! { coin }))
+}
+
+#[derive(Serialize)]
+struct SavedMethodView {
+    id: i64,
+    global_method_id: i64,
+    account_number: String,
+    display_name: String,
+}
+
+async fn saved_methods(user_id: i64) -> laravel::Result<Vec<(UserPaymentMethod, GlobalPaymentMethod)>> {
+    let methods = UserPaymentMethod::query()
+        .filter(UserPaymentMethod::user_id.eq(user_id))
+        .filter(UserPaymentMethod::is_active.eq(true))
+        .get()
+        .await?;
+    let globals = GlobalPaymentMethod::query()
+        .filter(GlobalPaymentMethod::is_active.eq(true))
+        .get()
+        .await?;
+    let mut out = Vec::new();
+    for method in methods {
+        if let Some(global) = globals.iter().find(|g| g.id == method.global_method_id) {
+            out.push((method, global.clone()));
+        }
+    }
+    out.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+    Ok(out)
+}
+
+/// Source `order_form`: saved payment methods only + the Telegram identity.
+pub async fn order_form(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    let coin = active_coin(id).await?;
+    let coins = coin_views(&[coin]).await?;
+    let coin = coins.into_iter().next().ok_or_else(|| laravel::abort(404))?;
+
+    let saved = saved_methods(user.id as i64).await?;
+    let saved_methods: Vec<SavedMethodView> = saved
+        .iter()
+        .map(|(method, global)| SavedMethodView {
+            id: method.id,
+            global_method_id: method.global_method_id,
+            account_number: method.account_number.clone(),
+            display_name: global.name.clone(),
+        })
+        .collect();
+
+    let profile = TelegramProfile::query()
+        .filter(TelegramProfile::user_id.eq(user.id as i64))
+        .first()
+        .await?;
+
+    Ok(inertia::render(
+        "Coins/OrderForm",
+        props! { coin, saved_methods, profile },
+    ))
+}
+
+#[laravel::query]
+pub struct CalculateQuery {
+    pub coin_id: Option<String>,
+    pub amount: Option<String>,
+}
+
+/// Source `calculate_price`: every failure is a 400 JSON error.
+pub async fn calculate(_user: Authenticated<User>, Query(query): Query<CalculateQuery>) -> laravel::Result<Response> {
+    let bad = |msg: &str| json_response(400, json!({ "error": msg }));
+
+    let Some(coin_id) = query.coin_id.as_deref().and_then(|v| v.parse::<i64>().ok()) else {
+        return Ok(bad("coin_id is required and must be an integer"));
+    };
+    let amount: i64 = query.amount.as_deref().unwrap_or("0").parse().unwrap_or(0);
+
+    let Ok(coin) = active_coin(coin_id).await else {
+        return Ok(bad("No Coin matches the given query."));
+    };
+
+    let Some(tier) = tier_for(coin.id, amount).await? else {
+        return Ok(bad("Amount out of range"));
+    };
+
+    let total = Decimal::from(amount) / Decimal::from(1000) * tier.price_per_k;
+    Ok(json_response(
+        200,
+        json!({
+            "total": decimal_f64(&total),
+            "price_per_k": decimal_f64(&tier.price_per_k),
+            "tier_label": tier.display_range(),
+        }),
+    ))
+}
+
+#[laravel::input]
+pub struct SubmitOrderInput {
+    pub telegram_username: Option<String>,
+    pub sender_token: Option<String>,
+    pub coin_amount: Option<String>,
+    pub total_amount: Option<String>,
+    pub payment_data: Option<String>,
+    pub screenshot: Option<UploadedFile>,
+}
+
+fn back_to_form(coin_id: i64, message: &str) -> laravel::Result<Response> {
+    inertia::flash("error", message)?;
+    Ok(Redirect::to(format!("/coins/{coin_id}/order/")).into_response())
+}
+
+/// Source `submit_order`.
+pub async fn submit_order(
+    user: Authenticated<User>,
+    telegram_config: Section<Telegram>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let coin = active_coin(id).await?;
+    let input: SubmitOrderInput = request.parse()?;
+
+    // Identity from the verified Telegram session.
+    let profile = TelegramProfile::query()
+        .filter(TelegramProfile::user_id.eq(user.id as i64))
+        .first()
+        .await?;
+    let telegram_username = match &profile {
+        Some(profile) if !profile.username.is_empty() => format!("@{}", profile.username.trim_start_matches('@')),
+        Some(profile) => profile.display_name(),
+        None => input
+            .telegram_username
+            .clone()
+            .unwrap_or_default()
+            .trim()
+            .trim_start_matches('@')
+            .to_string(),
+    };
+
+    let sender_token = input.sender_token.clone().unwrap_or_default().trim().to_string();
+    if coin.require_sender_token && sender_token.is_empty() {
+        return back_to_form(
+            id,
+            &format!("\"{}\" is required for this coin.", coin.sender_token_label),
+        );
+    }
+
+    let coin_amount_k: f64 = input.coin_amount.as_deref().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let coin_amount = (coin_amount_k * 1000.0) as i64;
+
+    // Screenshot hash + duplicate check.
+    let mut screenshot: Option<(Vec<u8>, String, String)> = None;
+    let mut screenshot_hash: Option<String> = None;
+    if let Some(file) = &input.screenshot {
+        if file.size() > SCREENSHOT_MAX_SIZE {
+            return back_to_form(id, "Screenshot must be under 10 MB.");
+        }
+        let bytes = file.bytes().await?;
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let duplicate = Order::query()
+            .filter(Order::screenshot_hash.eq(hash.clone()))
+            .first()
+            .await?;
+        if duplicate.is_some() {
+            return back_to_form(
+                id,
+                "This screenshot has already been submitted. Please take a new screenshot.",
+            );
+        }
+        screenshot_hash = Some(hash);
+        screenshot = Some((
+            bytes,
+            file.client_name().unwrap_or("screenshot.png").to_string(),
+            file.client_content_type().unwrap_or("image/png").to_string(),
+        ));
+    }
+
+    // Tier validation + server-side total recalculation.
+    let Some(tier) = tier_for(coin.id, coin_amount).await? else {
+        return back_to_form(id, "Coin amount is outside the allowed range.");
+    };
+    let recalc_total = Decimal::from(coin_amount) / Decimal::from(1000) * tier.price_per_k;
+    let posted_total: Decimal = input
+        .total_amount
+        .as_deref()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_default();
+    let total_amount = if recalc_total != posted_total {
+        recalc_total
+    } else {
+        posted_total
+    };
+
+    // Create the order (retry on order_id collision, like the source save()).
+    let mut order: Option<Order> = None;
+    for _ in 0..5 {
+        let candidate = create!(Order {
+            order_id: generate_order_id(),
+            coin_id: coin.id,
+            telegram_username: telegram_username.clone(),
+            user_id: Some(user.id as i64),
+            sender_token: sender_token.clone(),
+            coin_amount,
+            total_amount,
+            screenshot_hash: screenshot_hash.clone(),
+            status: Order::STATUS_PENDING.to_string(),
+        })
+        .await;
+        match candidate {
+            Ok(created) => {
+                order = Some(created);
+                break;
+            }
+            Err(_) => continue,
+        }
+    }
+    let order = order.ok_or_else(|| laravel::Error::msg("could not allocate an order id"))?;
+
+    // Order payments from the selected saved methods.
+    #[derive(serde::Deserialize)]
+    struct PaymentEntry {
+        saved_method_id: Option<i64>,
+        account_number: Option<String>,
+        amount: Option<serde_json::Value>,
+    }
+    let payment_data: Vec<PaymentEntry> = input
+        .payment_data
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    let saved = saved_methods(user.id as i64).await?;
+    let mut message_payments: Vec<(String, String)> = Vec::new();
+    for entry in &payment_data {
+        let (Some(saved_id), Some(account_number)) = (entry.saved_method_id, entry.account_number.clone()) else {
+            continue;
+        };
+        let account_number = account_number.trim().to_string();
+        if account_number.is_empty() {
+            continue;
+        }
+        let Some((_, global)) = saved.iter().find(|(method, _)| method.id == saved_id) else {
+            continue;
+        };
+        let amount: Decimal = entry
+            .amount
+            .as_ref()
+            .and_then(|v| match v {
+                serde_json::Value::String(s) => s.parse().ok(),
+                serde_json::Value::Number(n) => n.to_string().parse().ok(),
+                _ => None,
+            })
+            .unwrap_or(total_amount);
+        create!(OrderPayment {
+            order_id: order.id,
+            payment_method_id: global.id,
+            user_number: account_number.clone(),
+            amount,
+            is_global: true,
+        })
+        .await?;
+        message_payments.push((global.name.clone(), account_number));
+    }
+
+    // Telegram group notification — only when a screenshot was uploaded
+    // (source behaviour). Bytes were read in-request; the spawned task does
+    // network I/O + the file_id save, like the source's background thread.
+    if let Some((bytes, file_name, content_type)) = screenshot {
+        let parts = OrderMessageParts {
+            order_id: order.order_id.clone(),
+            telegram_username: order.telegram_username.clone(),
+            user_telegram_id: profile.as_ref().map(|p| p.telegram_id),
+            coin_name: coin.name.clone(),
+            sender_token: order.sender_token.clone(),
+            sender_token_label: coin.sender_token_label.clone(),
+            coin_amount: order.coin_amount,
+            total_amount: order.total_amount.to_string(),
+            status: order.status.clone(),
+            created_at: order.created_at,
+            payments: message_payments,
+        };
+        let bot_token = telegram_config.bot_token().to_string();
+        let group_chat_id = telegram_config.group_chat_id.clone().unwrap_or_default();
+        let order_pk = order.id;
+        laravel::task::spawn(async move {
+            if let Ok(Some(file_id)) =
+                telegram::send_order_to_group(&bot_token, &group_chat_id, &parts, (bytes, file_name, content_type))
+                    .await
+                && let Ok(Some(mut stored)) = Order::find(order_pk).await
+            {
+                let _ = laravel::model::update!(stored {
+                    screenshot_telegram_file_id: file_id,
+                })
+                .await;
+            }
+        });
+    }
+
+    Ok(Redirect::to(format!("/coins/order/{}/success/", order.order_id)).into_response())
+}
+
+/// Source `order_success`.
+pub async fn success(_user: Authenticated<User>, Params(order_id): Params<String>) -> laravel::Result<Page> {
+    let order = Order::query()
+        .filter(Order::order_id.eq(order_id.clone()))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let coin = Coin::find(order.coin_id).await?;
+    Ok(inertia::render(
+        "Coins/Success",
+        props! {
+            order => json!({
+                "order_id": order.order_id,
+                "coin_name": coin.map(|c| c.name).unwrap_or_default(),
+                "coin_amount": order.coin_amount,
+                "total_amount": order.total_amount.to_string(),
+                "status": order.status,
+                "created_at": telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
+            }),
+        },
+    ))
+}
+
+/// Source `mask_username`: first + stars + last.
+pub fn mask_username(username: &str) -> String {
+    let chars: Vec<char> = username.chars().collect();
+    match chars.len() {
+        0 => String::new(),
+        1 => username.to_string(),
+        2 => format!("{}*", chars[0]),
+        n => format!("{}{}{}", chars[0], "*".repeat(n - 2), chars[n - 1]),
+    }
+}
+
+/// Source `mask_number`: all but the last 3 chars become stars.
+pub fn mask_number(number: &str) -> String {
+    let chars: Vec<char> = number.chars().collect();
+    if chars.len() <= 3 {
+        return "*".repeat(chars.len());
+    }
+    format!(
+        "{}{}",
+        "*".repeat(chars.len() - 3),
+        chars[chars.len() - 3..].iter().collect::<String>()
+    )
+}
+
+#[laravel::query]
+pub struct SearchQuery {
+    pub order_id: Option<String>,
+}
+
+/// Source `search_order` (masked display).
+pub async fn search(_user: Authenticated<User>, Query(query): Query<SearchQuery>) -> laravel::Result<Page> {
+    let raw = query.order_id.clone().unwrap_or_default();
+    let cleaned = raw.trim().trim_start_matches('#').to_string();
+
+    let mut order_view: Option<serde_json::Value> = None;
+    let mut error: Option<String> = None;
+
+    if !cleaned.is_empty() {
+        let found = Order::query()
+            .filter(Order::order_id.eq(cleaned.to_uppercase()))
+            .first()
+            .await?;
+        match found {
+            Some(order) => {
+                let coin = Coin::find(order.coin_id).await?;
+                let display_name = match order.user_id {
+                    Some(uid) => {
+                        let profile = TelegramProfile::query()
+                            .filter(TelegramProfile::user_id.eq(uid))
+                            .first()
+                            .await?;
+                        profile
+                            .map(|p| p.display_name())
+                            .unwrap_or_else(|| order.telegram_username.clone())
+                    }
+                    None => order.telegram_username.clone(),
+                };
+                let payments = OrderPayment::query()
+                    .filter(OrderPayment::order_id.eq(order.id))
+                    .get()
+                    .await?;
+                let globals = GlobalPaymentMethod::query().get().await?;
+                let masked_payments: Vec<serde_json::Value> = payments
+                    .iter()
+                    .map(|p| {
+                        json!({
+                            "method_name": globals
+                                .iter()
+                                .find(|g| g.id == p.payment_method_id)
+                                .map(|g| g.name.clone())
+                                .unwrap_or_default(),
+                            "user_number": mask_number(&p.user_number),
+                        })
+                    })
+                    .collect();
+                order_view = Some(json!({
+                    "order_id": order.order_id,
+                    "coin_name": coin.as_ref().map(|c| c.name.clone()).unwrap_or_default(),
+                    "coin_amount": order.coin_amount,
+                    "total_amount": order.total_amount.to_string(),
+                    "status": order.status,
+                    "created_at": telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
+                    "has_sender_token": !order.sender_token.is_empty(),
+                    "sender_token_label": coin
+                        .as_ref()
+                        .map(|c| c.sender_token_label.clone())
+                        .filter(|label| !label.is_empty())
+                        .unwrap_or_else(|| "Token".to_string()),
+                    "masked_username": mask_username(display_name.trim_start_matches('@')),
+                    "masked_payments": masked_payments,
+                }));
+            }
+            None => {
+                error = Some(format!("No order found with ID \"{cleaned}\"."));
+            }
+        }
+    }
+
+    Ok(inertia::render(
+        "Coins/Search",
+        props! { order => order_view, error, query => cleaned },
+    ))
+}
+
+/// Source `_get_bot_token_for_order`: a token embedded in a stored
+/// screenshot_url wins over the configured bot token.
+fn bot_token_for_order(order: &Order, configured: &str) -> String {
+    if !order.screenshot_url.is_empty()
+        && let Some(start) = order.screenshot_url.find("/bot")
+        && let Some(end) = order.screenshot_url[start + 4..].find('/')
+    {
+        return order.screenshot_url[start + 4..start + 4 + end].to_string();
+    }
+    configured.to_string()
+}
+
+/// Source `screenshot_proxy`. The framework has no staff flag yet, so —
+/// like the source's non-staff branch — users only see their own orders
+/// (staff access arrives with the admin wave).
+pub async fn screenshot_proxy(
+    user: Authenticated<User>,
+    telegram_config: Section<Telegram>,
+    Params(order_id): Params<String>,
+) -> laravel::Result<Response> {
+    let order = Order::query()
+        .filter(Order::order_id.eq(order_id))
+        .filter(Order::user_id.eq(user.id as i64))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if order.screenshot_telegram_file_id.is_empty() {
+        return Err(laravel::abort(404));
+    }
+    let bot_token = bot_token_for_order(&order, telegram_config.bot_token());
+    let file_path = telegram::get_file_path(&bot_token, &order.screenshot_telegram_file_id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let (bytes, content_type) = telegram::download_file(&bot_token, &file_path)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(Response::new(bytes).with_header("content-type", content_type))
+}
+
+/// Source `telegram_webhook` (CSRF-exempt): secret-header verify, /start on
+/// any message, approve/reject callbacks.
+pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> laravel::Result<Response> {
+    if request.method() != laravel::http::Method::POST {
+        return Ok(json_response(405, json!({ "ok": false })));
+    }
+
+    if let Some(expected) = telegram_config.webhook_secret.as_deref().filter(|s| !s.is_empty()) {
+        let header = request.header("x-telegram-bot-api-secret-token").unwrap_or("");
+        if header != expected {
+            return Ok(json_response(403, json!({ "ok": false })));
+        }
+    }
+
+    let Some(raw) = request.content() else {
+        return Ok(json_response(400, json!({ "ok": false })));
+    };
+    let Ok(data) = serde_json::from_slice::<serde_json::Value>(raw) else {
+        return Ok(json_response(400, json!({ "ok": false })));
+    };
+
+    let bot_token = telegram_config.bot_token();
+
+    // Any message → /start message (source behaviour).
+    if let Some(message) = data.get("message") {
+        if let Some(chat_id) = message["chat"]["id"].as_i64() {
+            telegram::send_start_message(bot_token, chat_id).await?;
+        }
+        return Ok(json_response(200, json!({ "ok": true })));
+    }
+
+    let Some(callback) = data.get("callback_query") else {
+        return Ok(json_response(200, json!({ "ok": true })));
+    };
+
+    let callback_id = callback["id"].as_str().unwrap_or_default();
+    let chat_id = callback["message"]["chat"]["id"].as_i64().unwrap_or_default();
+    let message_id = callback["message"]["message_id"].as_i64().unwrap_or_default();
+    let cb_data = callback["data"].as_str().unwrap_or_default();
+
+    let Some((action, order_id)) = cb_data.split_once(':') else {
+        telegram::answer_callback(bot_token, callback_id, "Unknown action.").await?;
+        return Ok(json_response(200, json!({ "ok": true })));
+    };
+    if action != "approve" && action != "reject" {
+        telegram::answer_callback(bot_token, callback_id, "Unknown action.").await?;
+        return Ok(json_response(200, json!({ "ok": true })));
+    }
+
+    let Some(mut order) = Order::query()
+        .filter(Order::order_id.eq(order_id.to_string()))
+        .first()
+        .await?
+    else {
+        telegram::answer_callback(bot_token, callback_id, "Order not found.").await?;
+        return Ok(json_response(200, json!({ "ok": true })));
+    };
+
+    let (new_status, active, answer) = if action == "approve" {
+        (Order::STATUS_APPROVED, "approved", "Order approved!")
+    } else {
+        (Order::STATUS_CANCELLED, "rejected", "Order rejected.")
+    };
+    laravel::model::update!(order {
+        status: new_status.to_string(),
+    })
+    .await?;
+    telegram::answer_callback(bot_token, callback_id, answer).await?;
+
+    // Rebuild caption + keyboard and notify the buyer (source reloads the
+    // order with coin + profile first).
+    let coin = Coin::find(order.coin_id).await?;
+    let payments = OrderPayment::query()
+        .filter(OrderPayment::order_id.eq(order.id))
+        .get()
+        .await?;
+    let globals = GlobalPaymentMethod::query().get().await?;
+    let profile = match order.user_id {
+        Some(uid) => {
+            TelegramProfile::query()
+                .filter(TelegramProfile::user_id.eq(uid))
+                .first()
+                .await?
+        }
+        None => None,
+    };
+    let (coin_name, sender_token_label) = match &coin {
+        Some(coin) => (coin.name.clone(), coin.sender_token_label.clone()),
+        None => (String::new(), String::new()),
+    };
+    let parts = OrderMessageParts {
+        order_id: order.order_id.clone(),
+        telegram_username: order.telegram_username.clone(),
+        user_telegram_id: profile.as_ref().map(|p| p.telegram_id),
+        coin_name,
+        sender_token: order.sender_token.clone(),
+        sender_token_label,
+        coin_amount: order.coin_amount,
+        total_amount: order.total_amount.to_string(),
+        status: order.status.clone(),
+        created_at: order.created_at,
+        payments: payments
+            .iter()
+            .map(|p| {
+                (
+                    globals
+                        .iter()
+                        .find(|g| g.id == p.payment_method_id)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_default(),
+                    p.user_number.clone(),
+                )
+            })
+            .collect(),
+    };
+
+    telegram::edit_message_caption(
+        bot_token,
+        chat_id,
+        message_id,
+        &telegram::build_order_message(&parts),
+        telegram::build_keyboard(&order.order_id, Some(active)),
+    )
+    .await?;
+    telegram::send_order_status_notification(bot_token, profile.as_ref().map(|p| p.telegram_id), &parts).await?;
+
+    Ok(json_response(200, json!({ "ok": true })))
+}

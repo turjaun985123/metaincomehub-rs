@@ -1,0 +1,115 @@
+use laravel::model::create;
+use laravel::testing::prelude::*;
+
+use metaincomehub_rs::http::handlers::coins::{mask_number, mask_username};
+use metaincomehub_rs::models::{Coin, PriceTier, User};
+
+async fn make_user(app: &Application) -> User {
+    let _ = app;
+    create!(User {
+        name: "Buyer",
+        email: "buyer@telegram.local",
+        password: "password-password",
+    })
+    .await
+    .expect("user")
+}
+
+async fn make_coin_with_tier() -> (Coin, PriceTier) {
+    let coin = create!(Coin {
+        name: "PopCoin",
+        description: "test coin",
+        is_active: true,
+        order: 1,
+    })
+    .await
+    .expect("coin");
+    let tier = create!(PriceTier {
+        coin_id: coin.id,
+        min_amount: 1000,
+        max_amount: 10000,
+        price_per_k: "50.00",
+    })
+    .await
+    .expect("tier");
+    (coin, tier)
+}
+
+#[laravel::test]
+async fn guests_are_redirected_from_coins(app: Application) {
+    app.get("/coins/").await.assert_redirect_to("/require-telegram");
+}
+
+#[laravel::test]
+async fn coins_home_renders_for_users(app: Application) {
+    let user = make_user(&app).await;
+    make_coin_with_tier().await;
+    app.get("/coins/").acting_as(&user).await.assert_ok();
+}
+
+#[laravel::test]
+async fn calculate_price_uses_the_matching_tier(app: Application) {
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+    app.get(&format!("/coins/api/calculate/?coin_id={}&amount=5000", coin.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "total": 250.0, "price_per_k": 50.0, "tier_label": "1K – 10K" }));
+}
+
+#[laravel::test]
+async fn calculate_price_rejects_out_of_range_amounts(app: Application) {
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+    app.get(&format!("/coins/api/calculate/?coin_id={}&amount=99999", coin.id))
+        .acting_as(&user)
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": "Amount out of range" }));
+}
+
+#[laravel::test]
+async fn webhook_rejects_invalid_json(app: Application) {
+    app.post("/coins/telegram/webhook/")
+        .header("content-type", "application/json")
+        .body("not json")
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "ok": false }));
+}
+
+#[laravel::test]
+async fn webhook_answers_messages_and_unknown_callbacks(app: Application) {
+    app.post("/coins/telegram/webhook/")
+        .json(json!({ "message": { "text": "/start", "chat": { "id": 42 } } }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true }));
+
+    app.post("/coins/telegram/webhook/")
+        .json(json!({
+            "callback_query": {
+                "id": "cb1",
+                "data": "approve:MIH-MISSING1",
+                "message": { "chat": { "id": 42 }, "message_id": 7 },
+            },
+        }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true }));
+}
+
+#[laravel::test]
+async fn webhook_is_post_only(app: Application) {
+    app.get("/coins/telegram/webhook/").await.assert_status(405);
+}
+
+#[test]
+fn masking_matches_source() {
+    assert_eq!(mask_username("buyer"), "b***r");
+    assert_eq!(mask_username("ab"), "a*");
+    assert_eq!(mask_username("a"), "a");
+    assert_eq!(mask_number("01712345678"), "********678");
+    assert_eq!(mask_number("123"), "***");
+}

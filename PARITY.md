@@ -45,12 +45,12 @@ accent scrollbar/glow. Source of truth: `home/base.html` + `static/css/base.css`
 Legend: [x] shipped+CI-green · [ ] pending wave · [L] live-proof only
 
 ### home
-- [ ] `GET /` (login-required, HomeButtons active ordered) · `GET /require-telegram/` · `GET /banned/`
+- [x] `GET /` (login-required, HomeButtons active ordered) · `GET /require-telegram/` · `GET /banned/` — Wave 3, CI run 48120121448
 ### telegram_auth (`/api/auth/`)
-- [ ] `POST tg-login/` — Telegram WebApp initData HMAC verify (WebAppData secret, 24h auth_date),
+- [x] `POST tg-login/` — Telegram WebApp initData HMAC verify (WebAppData secret, 24h auth_date),
   get-or-create user `tg_<id>` + TelegramProfile, session `tg_web_token`, `tg_web_check` cookie (300s, JS refresh 30s)
-- [ ] `GET profile/` (orders + submissions counts) · `GET history/` (orders paginated 3/page, submissions grouped by session+date, report-processed flags)
-- [ ] Middleware: TelegramCheck (skip tg-login/require-telegram/admin/static/media) + BanCheck
+- [x] `GET profile/` (orders + submissions counts) · `GET history/` (orders paginated 3/page, submissions grouped by session+date, report-processed flags)
+- [x] Middleware: TelegramCheck (skip tg-login/require-telegram/admin/static/media) + BanCheck
   (permanent → /banned/, suspension expiry auto-clear)
 ### coins (`/coins/`)
 - [ ] `GET /` active coins + tiers + receiver accounts · `GET <id>/` detail + tiers_json
@@ -96,9 +96,17 @@ gzip/zstd asset compression via framework, Tailwind v4 build (no CDN Tailwind at
 improvement over source, same visual theme).
 
 ## Waves
-- Wave 1: survey + this PARITY + scaffold (laravel-rust 0.2.0, Postgres) + CI incl. artifact job. 
+- Wave 1: survey + this PARITY + scaffold (laravel-rust 0.2.0, Postgres) + CI incl. artifact job.
 - Wave 2: foundation migration (all tables above) + env/config + theme tokens.
-- Wave 3+: telegram_auth+middleware → home → coins+bot/webhook → instagram_work → payments → alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
+- Wave 3: telegram_auth + middleware + home — SHIPPED, CI run 48120121448 green
+  (Rust fmt/clippy/test, Frontend, Artifact all success; 10 tests passed).
+  Artifact `metaincomehub-rs-258a397…` downloaded, sha256 OK, hosted locally
+  against PostgreSQL 16: `/up` 200, guest `/` 302 → `/require-telegram`,
+  `/require-telegram/` 200, `/banned/` 200. Cloudflare tunnel: DNS record
+  `mih.turjaun.xyz` created, but this VM's egress blocks port 7844 (quick
+  tunnel 403; named-tunnel pre-checks FAIL) — see HOSTING.md for restart
+  commands; the public link is a live-proof item until run from an open network.
+- Wave 4+: coins+bot/webhook → instagram_work → payments → alllinks → custom admin → theme fidelity pass. Gaps roll forward without asking.
 
 ## Parity status
 - (a) Closable: all route/model/admin items above until checked.

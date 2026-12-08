@@ -219,6 +219,9 @@ pub async fn send_message(
 
 /// Source `send_start_message`: the singleton BotStartMessage with the
 /// Mini App button; falls back to model defaults when no row exists yet.
+/// The source sends it as MarkdownV2 with `_escape_mdv2` applied (which
+/// preserves intentional `*bold*` and ```code``` spans). The source
+/// hard-codes the WebApp URL; we use the configured `APP_URL` instead.
 pub async fn send_start_message(bot_token: &str, chat_id: i64) -> laravel::Result<()> {
     let stored = BotStartMessage::query().first().await?;
     let (text, button) = match &stored {
@@ -232,14 +235,12 @@ pub async fn send_start_message(bot_token: &str, chat_id: i64) -> laravel::Resul
     let markup = serde_json::json!({
         "inline_keyboard": [[{ "text": button, "web_app": { "url": app_url } }]]
     });
-    let mut payload = serde_json::json!({
+    let payload = serde_json::json!({
         "chat_id": chat_id,
-        "text": text,
+        "text": escape_mdv2_preserve(&text),
+        "parse_mode": "MarkdownV2",
+        "reply_markup": markup,
     });
-    payload["reply_markup"] = markup;
-    // The /start message is stored as plain/Markdown text in the source admin;
-    // it is sent without parse_mode there (sendMessage in telegram_bot.py
-    // escapes for MarkdownV2 only for order messages)...
     let _ = bot_api(bot_token, "sendMessage", payload).await?;
     Ok(())
 }
@@ -264,6 +265,406 @@ pub fn escape_md(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Escape a string for Telegram Markdown v1 (source `_md` in telegram_bot.py:
+/// only `_`, `*`, `[`, `` ` `` are escaped).
+pub fn escape_md_v1(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "_*[`".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+const MDV2_RESERVED: &str = "_*[]()~`>#+-=|{}.!";
+
+fn escape_mdv2_plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if MDV2_RESERVED.contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Source `_escape_mdv2`: escape MarkdownV2 reserved chars while preserving
+/// intentional ```code blocks``` and *bold spans*.
+pub fn escape_mdv2_preserve(text: &str) -> String {
+    // Protect code blocks.
+    let mut segments: Vec<(bool, String)> = Vec::new(); // (is_code, text)
+    let mut rest = text;
+    while let Some(start) = rest.find("```") {
+        if start > 0 {
+            segments.push((false, rest[..start].to_string()));
+        }
+        let after = &rest[start + 3..];
+        match after.find("```") {
+            Some(end) => {
+                segments.push((true, rest[..start + 3 + end + 3].to_string()));
+                rest = &rest[start + 3 + end + 3..];
+            }
+            None => {
+                segments.push((false, rest[start..].to_string()));
+                rest = "";
+            }
+        }
+    }
+    if !rest.is_empty() {
+        segments.push((false, rest.to_string()));
+    }
+
+    let mut out = String::with_capacity(text.len());
+    for (is_code, segment) in segments {
+        if is_code {
+            out.push_str(&segment);
+            continue;
+        }
+        // Protect bold spans (*...*) inside the plain segment.
+        let mut plain = segment.as_str();
+        loop {
+            let Some(open) = plain.find('*') else {
+                out.push_str(&escape_mdv2_plain(plain));
+                break;
+            };
+            let after = &plain[open + 1..];
+            let Some(close) = after.find('*').filter(|c| *c > 0) else {
+                out.push_str(&escape_mdv2_plain(plain));
+                break;
+            };
+            out.push_str(&escape_mdv2_plain(&plain[..open]));
+            out.push('*');
+            out.push_str(&escape_mdv2_plain(&after[..close]));
+            out.push('*');
+            plain = &after[close + 1..];
+        }
+    }
+    out
+}
+
+/// Format a timestamp the way the source's `strftime` calls do.
+/// `Timestamp`'s Display is ISO-8601 (`2026-12-08T17:32:20Z`), so the
+/// pieces are sliced out deterministically.
+pub fn fmt_timestamp(ts: &laravel::time::Timestamp, pattern: &str) -> String {
+    let iso = ts.to_string();
+    let (date, time) = iso.split_once('T').unwrap_or((iso.as_str(), ""));
+    let mut parts = date.split('-');
+    let (year, month, day) = (
+        parts.next().unwrap_or(""),
+        parts.next().unwrap_or(""),
+        parts.next().unwrap_or(""),
+    );
+    let hhmm = time.get(..5).unwrap_or("");
+    match pattern {
+        "%Y-%m-%d" => date.to_string(),
+        "%b %d, %Y %H:%M" => {
+            const MONTHS: [&str; 12] = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            let month_name = month
+                .parse::<usize>()
+                .ok()
+                .and_then(|m| MONTHS.get(m.wrapping_sub(1)))
+                .copied()
+                .unwrap_or("");
+            format!("{month_name} {day}, {year} {hhmm}")
+        }
+        _ => iso,
+    }
+}
+
+/// Plain-data snapshot of an order for bot messages (source `_build_message`
+/// reads the ORM object; here callers pass the already-loaded fields).
+pub struct OrderMessageParts {
+    pub order_id: String,
+    pub telegram_username: String,
+    pub user_telegram_id: Option<i64>,
+    pub coin_name: String,
+    pub sender_token: String,
+    pub sender_token_label: String,
+    pub coin_amount: i64,
+    pub total_amount: String,
+    pub status: String,
+    pub created_at: laravel::time::Timestamp,
+    pub payments: Vec<(String, String)>, // (method name, user number)
+}
+
+/// Source `_build_message`: Markdown (v1) order caption for the group.
+pub fn build_order_message(parts: &OrderMessageParts) -> String {
+    let payments_str = if parts.payments.is_empty() {
+        "  _None recorded_".to_string()
+    } else {
+        parts
+            .payments
+            .iter()
+            .map(|(name, number)| format!("  {}: `{}`", escape_md_v1(name), escape_md_v1(number)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let sender_line = if parts.sender_token.is_empty() {
+        String::new()
+    } else {
+        let label = if parts.sender_token_label.is_empty() {
+            "Sender Token"
+        } else {
+            &parts.sender_token_label
+        };
+        format!("{}: `{}`\n", escape_md_v1(label), escape_md_v1(&parts.sender_token))
+    };
+
+    let amount_display = {
+        let raw_k = parts.coin_amount as f64 / 1000.0;
+        if raw_k == raw_k.trunc() {
+            format!("{}K", raw_k as i64)
+        } else {
+            format!("{raw_k:.2}K")
+        }
+    };
+
+    let (status_display, status_emoji) = match parts.status.as_str() {
+        "approved" => ("Approved", "✅"),
+        "rejected" => ("Rejected", "❌"),
+        "cancelled" => ("Cancelled", "❌"),
+        _ => ("Pending", "⏳"),
+    };
+
+    let user_id_line = match parts.user_telegram_id {
+        Some(id) => format!("\n🆔 *ID:* `{id}`\n"),
+        None => "\n".to_string(),
+    };
+
+    format!(
+        "{status_emoji} *New Order* `#{}`\n\n👤 *User:* {}{}💰 *Coin:* {}\n📊 *Amount:* `{amount_display}`\n{sender_line}\n💳 *Payments:*\n{payments_str}\n\n💵 *Total:* `৳ {}`\n{status_emoji} {status_display}  •  _{}_",
+        parts.order_id,
+        escape_md_v1(&parts.telegram_username),
+        user_id_line,
+        escape_md_v1(&parts.coin_name),
+        parts.total_amount,
+        fmt_timestamp(&parts.created_at, "%b %d, %Y %H:%M"),
+    )
+}
+
+/// Source `build_keyboard`: approve/reject inline keyboard; `active` locks
+/// the chosen side ("approved" / "rejected").
+pub fn build_keyboard(order_id: &str, active: Option<&str>) -> serde_json::Value {
+    let approve_text = if active == Some("approved") {
+        "✅ Approved"
+    } else {
+        "✅ Approve"
+    };
+    let reject_text = if active == Some("rejected") {
+        "❌ Rejected"
+    } else {
+        "❌ Reject"
+    };
+    serde_json::json!({
+        "inline_keyboard": [[
+            { "text": approve_text, "callback_data": format!("approve:{order_id}") },
+            { "text": reject_text, "callback_data": format!("reject:{order_id}") },
+        ]]
+    })
+}
+
+/// Source `edit_message_caption` (Markdown parse mode).
+pub async fn edit_message_caption(
+    bot_token: &str,
+    chat_id: i64,
+    message_id: i64,
+    caption: &str,
+    keyboard: serde_json::Value,
+) -> laravel::Result<()> {
+    let _ = bot_api(
+        bot_token,
+        "editMessageCaption",
+        serde_json::json!({
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "caption": caption,
+            "parse_mode": "Markdown",
+            "reply_markup": keyboard,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Source `send_order_status_notification`: stylish personal message to the
+/// buyer when an order is approved/cancelled. No-op without a chat id.
+pub async fn send_order_status_notification(
+    bot_token: &str,
+    chat_id: Option<i64>,
+    parts: &OrderMessageParts,
+) -> laravel::Result<()> {
+    let Some(chat_id) = chat_id else {
+        return Ok(());
+    };
+    let (status_emoji, status_text) = if parts.status == "approved" {
+        ("✅", "Approved")
+    } else {
+        ("❌", "Cancelled")
+    };
+    let amount_display = {
+        let raw_k = parts.coin_amount as f64 / 1000.0;
+        if raw_k == raw_k.trunc() {
+            format!("{}K", raw_k as i64)
+        } else {
+            format!("{raw_k:.2}K")
+        }
+    };
+    let text = format!(
+        "🪙 *Coin Order Update*\n━━━━━━━━━━━━━━━━━━━━\n📋 Order ID: `#{}`\n📅 Date: {}\n💰 Amount: {amount_display} {}\n💵 Price: ৳{}\n📊 Status: {status_emoji} {status_text}\n━━━━━━━━━━━━━━━━━━━━\nThank you for your order! 🎉",
+        parts.order_id,
+        fmt_timestamp(&parts.created_at, "%Y-%m-%d"),
+        escape_md_v1(&parts.coin_name),
+        parts.total_amount,
+    );
+    let _ = bot_api(
+        bot_token,
+        "sendMessage",
+        serde_json::json!({
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": true,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+const TELEGRAM_PHOTO_SIZE_LIMIT: usize = 10 * 1024 * 1024;
+
+/// Send a photo with caption + keyboard in one call (source
+/// `_send_photo_then_message`). Returns the largest photo's file_id.
+pub async fn send_photo_message(
+    bot_token: &str,
+    chat_id: &str,
+    bytes: Vec<u8>,
+    file_name: &str,
+    content_type: &str,
+    caption: &str,
+    keyboard: &serde_json::Value,
+) -> laravel::Result<Option<String>> {
+    if bot_token.is_empty() {
+        return Ok(None);
+    }
+    let url = format!("https://api.telegram.org/bot{bot_token}/sendPhoto");
+    let response = client::post(&url)
+        .attach(
+            "photo",
+            client::Attachment::from_data(bytes, file_name.to_string()).mime(content_type.to_string()),
+        )
+        .form([
+            ("chat_id", chat_id.to_string()),
+            ("caption", caption.to_string()),
+            ("parse_mode", "Markdown".to_string()),
+            ("reply_markup", keyboard.to_string()),
+        ])
+        .await?;
+    if !response.successful() {
+        return Ok(None);
+    }
+    let body: serde_json::Value = response.json()?;
+    let photos = body["result"]["photo"].as_array();
+    Ok(photos
+        .and_then(|p| p.last())
+        .and_then(|p| p["file_id"].as_str())
+        .map(str::to_string))
+}
+
+/// Text fallback used when the photo cannot be sent (source
+/// `_send_text_fallback`).
+async fn send_text_fallback(
+    bot_token: &str,
+    chat_id: &str,
+    parts: &OrderMessageParts,
+    reason: &str,
+) -> laravel::Result<()> {
+    let text = format!(
+        "{}\n\n_Screenshot unavailable: {}_",
+        build_order_message(parts),
+        escape_md_v1(reason)
+    );
+    let _ = bot_api(
+        bot_token,
+        "sendMessage",
+        serde_json::json!({
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": true,
+            "reply_markup": build_keyboard(&parts.order_id, None),
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Source `send_order_to_group`: photo+caption to the admin group, with a
+/// styled text fallback. Returns the stored file_id on success.
+pub async fn send_order_to_group(
+    bot_token: &str,
+    group_chat_id: &str,
+    parts: &OrderMessageParts,
+    screenshot: (Vec<u8>, String, String), // (bytes, file name, content type)
+) -> laravel::Result<Option<String>> {
+    if bot_token.is_empty() || group_chat_id.is_empty() {
+        return Ok(None);
+    }
+    let (bytes, file_name, content_type) = screenshot;
+    if bytes.len() > TELEGRAM_PHOTO_SIZE_LIMIT {
+        send_text_fallback(bot_token, group_chat_id, parts, "Image exceeds 10 MB limit").await?;
+        return Ok(None);
+    }
+    let caption = build_order_message(parts);
+    let keyboard = build_keyboard(&parts.order_id, None);
+    match send_photo_message(
+        bot_token,
+        group_chat_id,
+        bytes,
+        &file_name,
+        &content_type,
+        &caption,
+        &keyboard,
+    )
+    .await?
+    {
+        Some(file_id) => Ok(Some(file_id)),
+        None => {
+            send_text_fallback(bot_token, group_chat_id, parts, "Photo upload failed").await?;
+            Ok(None)
+        }
+    }
+}
+
+/// Source `getFile`: resolve a file_id to its Telegram file path.
+pub async fn get_file_path(bot_token: &str, file_id: &str) -> laravel::Result<Option<String>> {
+    let result = bot_api(bot_token, "getFile", serde_json::json!({ "file_id": file_id })).await?;
+    Ok(result
+        .as_ref()
+        .and_then(|r| r["file_path"].as_str())
+        .map(str::to_string))
+}
+
+/// Download a Telegram file by path (source screenshot/thumbnail proxies).
+/// Returns (bytes, content-type).
+pub async fn download_file(bot_token: &str, file_path: &str) -> laravel::Result<Option<(Vec<u8>, String)>> {
+    if bot_token.is_empty() {
+        return Ok(None);
+    }
+    let url = format!("https://api.telegram.org/file/bot{bot_token}/{file_path}");
+    let response = client::get(&url).await?;
+    if !response.successful() {
+        return Ok(None);
+    }
+    let content_type = response.header("content-type").unwrap_or("image/jpeg").to_string();
+    Ok(Some((response.bytes().to_vec(), content_type)))
 }
 
 #[cfg(test)]
@@ -328,5 +729,53 @@ mod tests {
     #[test]
     fn escapes_markdown_v2() {
         assert_eq!(escape_md("a_b.c!"), "a\\_b\\.c\\!");
+    }
+
+    #[test]
+    fn escapes_markdown_v1_subset() {
+        assert_eq!(escape_md_v1("a_b*c[d`e.f!"), "a\\_b\\*c\\[d\\`e.f!");
+    }
+
+    #[test]
+    fn mdv2_preserve_keeps_bold_and_code() {
+        assert_eq!(
+            escape_mdv2_preserve("Hi *bold_name*! ```x_y``` 2.5"),
+            "Hi *bold\\_name*\\! ```x_y``` 2\\.5"
+        );
+    }
+
+    #[test]
+    fn keyboard_locks_the_active_side() {
+        let kb = build_keyboard("MIH-ABC1234567", None);
+        assert_eq!(kb["inline_keyboard"][0][0]["text"], "✅ Approve");
+        assert_eq!(kb["inline_keyboard"][0][0]["callback_data"], "approve:MIH-ABC1234567");
+        let kb = build_keyboard("MIH-ABC1234567", Some("approved"));
+        assert_eq!(kb["inline_keyboard"][0][0]["text"], "✅ Approved");
+        assert_eq!(kb["inline_keyboard"][0][1]["text"], "❌ Reject");
+    }
+
+    #[test]
+    fn order_message_matches_source_shape() {
+        let parts = OrderMessageParts {
+            order_id: "MIH-ABC1234567".to_string(),
+            telegram_username: "@buyer_one".to_string(),
+            user_telegram_id: Some(42),
+            coin_name: "PopCoin".to_string(),
+            sender_token: String::new(),
+            sender_token_label: "Sender Username / Coupon Code".to_string(),
+            coin_amount: 5500,
+            total_amount: "275.00".to_string(),
+            status: "pending".to_string(),
+            created_at: laravel::now().into(),
+            payments: vec![("bKash".to_string(), "01700000000".to_string())],
+        };
+        let msg = build_order_message(&parts);
+        assert!(msg.starts_with("⏳ *New Order* `#MIH-ABC1234567`"), "{msg}");
+        assert!(msg.contains("👤 *User:* @buyer\\_one"), "{msg}");
+        assert!(msg.contains("🆔 *ID:* `42`"), "{msg}");
+        assert!(msg.contains("📊 *Amount:* `5.50K`"), "{msg}");
+        assert!(msg.contains("  bKash: `01700000000`"), "{msg}");
+        assert!(msg.contains("💵 *Total:* `৳ 275.00`"), "{msg}");
+        assert!(msg.contains("⏳ Pending"), "{msg}");
     }
 }
