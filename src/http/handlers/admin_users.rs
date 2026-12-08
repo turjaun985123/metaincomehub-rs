@@ -89,7 +89,7 @@ pub async fn profiles_action(user: Authenticated<User>, request: Request) -> lar
         .unwrap_or_default();
 
     let now = laravel::now();
-    let now_ts: Timestamp = now.into();
+    let now_ts: Timestamp = now.clone().into();
     let mut updated = 0;
     for id in ids {
         let Some(mut profile) = TelegramProfile::find(id).await? else {
@@ -116,10 +116,10 @@ pub async fn profiles_action(user: Authenticated<User>, request: Request) -> lar
             }
             "suspend_1h" | "suspend_6h" | "suspend_24h" | "suspend_7d" => {
                 let until = match action {
-                    "suspend_1h" => now + 1.hours(),
-                    "suspend_6h" => now + 6.hours(),
-                    "suspend_24h" => now + 24.hours(),
-                    _ => now + 7.days(),
+                    "suspend_1h" => now.clone() + 1.hours(),
+                    "suspend_6h" => now.clone() + 6.hours(),
+                    "suspend_24h" => now.clone() + 24.hours(),
+                    _ => now.clone() + 7.days(),
                 };
                 update!(profile {
                     is_banned: true,
