@@ -960,10 +960,7 @@ pub async fn coin_toggle_hidden(user: Authenticated<User>, Params(id): Params<i6
     require_admin(&user)?;
     let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
     let value = !coin.is_hidden;
-    update!(coin {
-        is_hidden: value,
-    })
-    .await?;
+    update!(coin { is_hidden: value }).await?;
     Ok(admin_json(200, json!({ "ok": true, "value": value })))
 }
 
