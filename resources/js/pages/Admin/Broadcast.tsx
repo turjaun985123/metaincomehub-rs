@@ -45,9 +45,7 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
                     queued and rate-limited to Telegram&apos;s limits, and resumes automatically if interrupted.
                 </p>
 
-                {flash?.error && (
-                    <div className="adm-error">{flash.error}</div>
-                )}
+                {flash?.error && <div className="adm-error">{flash.error}</div>}
 
                 <div className="adm-card" style={{ marginBottom: '2rem' }}>
                     <div className="mb-3 flex items-center justify-between">
@@ -77,7 +75,13 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
                             <div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>
                         </div>
                     )}
-                    <button type="button" disabled={!text.trim()} onClick={compose} className="adm-btn adm-btn-accent" style={{ marginTop: '1rem' }}>
+                    <button
+                        type="button"
+                        disabled={!text.trim()}
+                        onClick={compose}
+                        className="adm-btn adm-btn-accent"
+                        style={{ marginTop: '1rem' }}
+                    >
                         Continue to confirm →
                     </button>
                 </div>

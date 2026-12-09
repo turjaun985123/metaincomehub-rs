@@ -57,12 +57,8 @@ export default function AdminCoins({ coins }: Props) {
                     without a photo keep the default coin icon. Images only, up to 5 MB.
                 </p>
 
-                {flash?.error && (
-                    <div className="adm-error">{flash.error}</div>
-                )}
-                {flash?.status && (
-                    <div className="adm-success">{flash.status}</div>
-                )}
+                {flash?.error && <div className="adm-error">{flash.error}</div>}
+                {flash?.status && <div className="adm-success">{flash.status}</div>}
 
                 <div className="flex flex-col gap-4">
                     {coins.map((coin) => (

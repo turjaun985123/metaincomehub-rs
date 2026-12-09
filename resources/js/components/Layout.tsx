@@ -181,7 +181,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </div>
                 <nav className="flex-1 overflow-y-auto px-6 py-4">
                     {navItems.map((item) => (
-                        <Link key={item.href} href={item.href} className="mobile-nav-link" onClick={() => setMenuOpen(false)}>
+                        <Link
+                            key={item.href}
+                            href={item.href}
+                            className="mobile-nav-link"
+                            onClick={() => setMenuOpen(false)}
+                        >
                             <i className={item.icon} />
                             {item.label}
                         </Link>
@@ -282,8 +287,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                                 <span className="logo-dot" />
                             </div>
                             <p className="mb-5 text-sm leading-relaxed text-slate-500">
-                                Your trusted platform for earning through Instagram work and coin trading. Join thousands
-                                of earners today.
+                                Your trusted platform for earning through Instagram work and coin trading. Join
+                                thousands of earners today.
                             </p>
                             {social_links.length > 0 && (
                                 <div className="flex gap-2.5">
@@ -338,7 +343,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                             <ul className="space-y-2.5">
                                 {social_links.map((link) => (
                                     <li key={link.url}>
-                                        <a href={link.url} target="_blank" rel="noopener noreferrer" className="footer-link">
+                                        <a
+                                            href={link.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="footer-link"
+                                        >
                                             {link.platform}
                                         </a>
                                     </li>

@@ -90,7 +90,11 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
 
                 <div className="flex flex-col gap-2.5">
                     {profiles.map((p) => (
-                        <div key={p.id} className="adm-card flex flex-wrap items-center gap-x-3.5 gap-y-1" style={{ padding: '0.8rem 1rem', fontSize: '0.88rem' }}>
+                        <div
+                            key={p.id}
+                            className="adm-card flex flex-wrap items-center gap-x-3.5 gap-y-1"
+                            style={{ padding: '0.8rem 1rem', fontSize: '0.88rem' }}
+                        >
                             <input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggle(p.id)} />
                             <span className="font-display font-bold">{p.display_name}</span>
                             {p.is_premium && (

@@ -29,15 +29,7 @@ interface Props {
     query: string;
 }
 
-function InfoRow({
-    label,
-    children,
-    plain,
-}: {
-    label: string;
-    children: React.ReactNode;
-    plain?: boolean;
-}) {
+function InfoRow({ label, children, plain }: { label: string; children: React.ReactNode; plain?: boolean }) {
     return (
         <div className="info-row">
             <span className="info-label">{label}</span>

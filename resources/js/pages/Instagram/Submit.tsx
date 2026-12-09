@@ -105,7 +105,8 @@ export default function InstagramSubmit({ session, columns, methods, errors, has
                         <i className="fas fa-clock" style={{ color: 'var(--accent)' }} /> Opens: {session.open_datetime}
                     </span>
                     <span>
-                        <i className="fas fa-clock" style={{ color: 'var(--muted)' }} /> Closes: {session.close_datetime}
+                        <i className="fas fa-clock" style={{ color: 'var(--muted)' }} /> Closes:{' '}
+                        {session.close_datetime}
                     </span>
                 </div>
 

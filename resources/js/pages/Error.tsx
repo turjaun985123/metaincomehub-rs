@@ -63,7 +63,13 @@ export default function Error({ error }: Props) {
                 <div className="error-card">
                     <Link
                         href="/"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'none', marginBottom: '28px' }}
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            textDecoration: 'none',
+                            marginBottom: '28px',
+                        }}
                     >
                         <span className="logo-text font-display text-lg font-extrabold">MetaIncomeHub</span>
                         <span className="logo-dot" aria-hidden="true" />

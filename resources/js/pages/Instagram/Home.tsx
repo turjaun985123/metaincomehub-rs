@@ -78,7 +78,10 @@ export default function InstagramHome({ sessions }: Props) {
 
                                 <div className="session-meta">
                                     <span>
-                                        <i className="fas fa-calendar-day" style={{ color: 'var(--accent)', width: '14px' }} />
+                                        <i
+                                            className="fas fa-calendar-day"
+                                            style={{ color: 'var(--accent)', width: '14px' }}
+                                        />
                                         Target Date: <strong>{session.target_date}</strong>
                                     </span>
                                     <span>

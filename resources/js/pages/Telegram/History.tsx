@@ -67,7 +67,9 @@ function OrderCard({ order, coinName }: { order: Order; coinName: string }) {
                                     const img = e.currentTarget;
                                     // Mirrors the original template's script
                                     // (wide image → stacked, tall → side-by-side).
-                                    setSplit(img.naturalWidth > img.naturalHeight ? 'split-portrait' : 'split-landscape');
+                                    setSplit(
+                                        img.naturalWidth > img.naturalHeight ? 'split-portrait' : 'split-landscape',
+                                    );
                                 }}
                                 onError={() => setSplit('split-landscape')}
                             />
@@ -215,7 +217,9 @@ export default function History({ orders, submission_groups, coin_names }: Props
                             <div key={`${group.session_id}-${group.target_date}`} className="submission-card">
                                 <div className="card-header">
                                     <span className="card-id">{group.session_title}</span>
-                                    <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>{group.target_date}</span>
+                                    <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                                        {group.target_date}
+                                    </span>
                                 </div>
                                 <div className="card-row">
                                     <span>

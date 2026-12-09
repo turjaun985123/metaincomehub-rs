@@ -81,7 +81,12 @@ export default function AdminPickDate({ session, today, mode }: Props) {
                             />
                         </label>
                     )}
-                    <button type="button" disabled={busy} onClick={mode === 'download' ? download : processReport} className="adm-btn adm-btn-accent">
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={mode === 'download' ? download : processReport}
+                        className="adm-btn adm-btn-accent"
+                    >
                         {mode === 'download' ? (
                             <>
                                 <i className="fas fa-download mr-2" /> Download Excel

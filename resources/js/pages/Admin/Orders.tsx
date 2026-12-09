@@ -158,7 +158,13 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                         </button>
                     ))}
                     <form
-                        style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', alignItems: 'center', paddingBottom: '6px' }}
+                        style={{
+                            marginLeft: 'auto',
+                            display: 'flex',
+                            gap: '0.5rem',
+                            alignItems: 'center',
+                            paddingBottom: '6px',
+                        }}
                         onSubmit={(e) => {
                             e.preventDefault();
                             goto(1);
@@ -183,10 +189,22 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                         style={{ background: 'var(--accent-dim)', border: '1px solid rgba(0,230,138,0.3)' }}
                     >
                         <span className="flex-1">{selected.length} selected</span>
-                        <button type="button" disabled={busy} onClick={() => bulk('approve')} className="adm-btn adm-btn-accent" style={{ padding: '0.3rem 0.9rem' }}>
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => bulk('approve')}
+                            className="adm-btn adm-btn-accent"
+                            style={{ padding: '0.3rem 0.9rem' }}
+                        >
                             Approve
                         </button>
-                        <button type="button" disabled={busy} onClick={() => bulk('cancel')} className="adm-btn adm-btn-danger" style={{ padding: '0.3rem 0.9rem' }}>
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => bulk('cancel')}
+                            className="adm-btn adm-btn-danger"
+                            style={{ padding: '0.3rem 0.9rem' }}
+                        >
                             Cancel
                         </button>
                     </div>
@@ -215,7 +233,11 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
 
                                 {order.has_screenshot ? (
                                     <div className="order-screenshot">
-                                        <img src={`/coins/order/${order.order_id}/screenshot/`} alt="Payment screenshot" loading="lazy" />
+                                        <img
+                                            src={`/coins/order/${order.order_id}/screenshot/`}
+                                            alt="Payment screenshot"
+                                            loading="lazy"
+                                        />
                                     </div>
                                 ) : (
                                     <div className="no-screenshot-placeholder">
@@ -270,7 +292,10 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                                     </div>
                                     <div className="order-row">
                                         <span className="order-row-label">Date</span>
-                                        <span className="order-row-val" style={{ color: 'var(--muted)', fontSize: '12px' }}>
+                                        <span
+                                            className="order-row-val"
+                                            style={{ color: 'var(--muted)', fontSize: '12px' }}
+                                        >
                                             {order.created_at}
                                         </span>
                                     </div>
@@ -278,12 +303,22 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
 
                                 <div className="card-actions">
                                     {order.status !== 'approved' && (
-                                        <button type="button" disabled={busy} className="btn-approve" onClick={() => quick(order, 'approve')}>
+                                        <button
+                                            type="button"
+                                            disabled={busy}
+                                            className="btn-approve"
+                                            onClick={() => quick(order, 'approve')}
+                                        >
                                             <i className="fas fa-check-circle" /> Approve
                                         </button>
                                     )}
                                     {order.status !== 'cancelled' && (
-                                        <button type="button" disabled={busy} className="btn-cancel" onClick={() => quick(order, 'cancel')}>
+                                        <button
+                                            type="button"
+                                            disabled={busy}
+                                            className="btn-cancel"
+                                            onClick={() => quick(order, 'cancel')}
+                                        >
                                             <i className="fas fa-circle-xmark" /> Cancel
                                         </button>
                                     )}
@@ -308,10 +343,22 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                         {total} orders · page {page} of {Math.max(pages, 1)}
                     </span>
                     <span className="flex gap-2">
-                        <button type="button" disabled={page <= 1} onClick={() => goto(page - 1)} className="adm-btn" style={{ opacity: page <= 1 ? 0.4 : 1, padding: '0.4rem 0.9rem' }}>
+                        <button
+                            type="button"
+                            disabled={page <= 1}
+                            onClick={() => goto(page - 1)}
+                            className="adm-btn"
+                            style={{ opacity: page <= 1 ? 0.4 : 1, padding: '0.4rem 0.9rem' }}
+                        >
                             ← Prev
                         </button>
-                        <button type="button" disabled={page >= pages} onClick={() => goto(page + 1)} className="adm-btn" style={{ opacity: page >= pages ? 0.4 : 1, padding: '0.4rem 0.9rem' }}>
+                        <button
+                            type="button"
+                            disabled={page >= pages}
+                            onClick={() => goto(page + 1)}
+                            className="adm-btn"
+                            style={{ opacity: page >= pages ? 0.4 : 1, padding: '0.4rem 0.9rem' }}
+                        >
                             Next →
                         </button>
                     </span>

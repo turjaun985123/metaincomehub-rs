@@ -30,7 +30,12 @@ export default function AdminDashboard({ stats }: Props) {
                 <AdminNav current="/admin/" />
                 <div className="grid gap-4 sm:grid-cols-3">
                     {CARDS.map(([key, label, href]) => (
-                        <Link key={key} href={href} className="adm-card" style={{ color: 'inherit', textDecoration: 'none' }}>
+                        <Link
+                            key={key}
+                            href={href}
+                            className="adm-card"
+                            style={{ color: 'inherit', textDecoration: 'none' }}
+                        >
                             <div className="font-display text-3xl font-extrabold" style={{ color: 'var(--accent)' }}>
                                 {stats[key] ?? 0}
                             </div>

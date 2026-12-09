@@ -220,7 +220,10 @@ export default function CoinsHome({ coins }: Props) {
                     style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
                 >
                     <h3 className="mb-3 font-display font-semibold">
-                        <i className="fas fa-list-check text-xs" style={{ color: 'var(--accent)', marginRight: '0.4rem' }} />
+                        <i
+                            className="fas fa-list-check text-xs"
+                            style={{ color: 'var(--accent)', marginRight: '0.4rem' }}
+                        />
                         How to Sell Coins to Admin
                     </h3>
                     <ul className="space-y-2 text-sm" style={{ color: 'var(--muted)' }}>

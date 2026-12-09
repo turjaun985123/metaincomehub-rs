@@ -71,8 +71,8 @@ export default function RequireTelegram({ bot_link }: Props) {
                         </div>
                         <h1 className="title">Telegram Required</h1>
                         <p className="desc">
-                            This site works exclusively inside <strong>Telegram</strong>. Browser access is not supported
-                            — you must open it through the Telegram Mini App.
+                            This site works exclusively inside <strong>Telegram</strong>. Browser access is not
+                            supported — you must open it through the Telegram Mini App.
                         </p>
 
                         <div className="steps">

@@ -61,9 +61,7 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                 </h1>
                 <AdminNav current="/admin/coins/" />
 
-                {flash?.error && (
-                    <div className="adm-error">{flash.error}</div>
-                )}
+                {flash?.error && <div className="adm-error">{flash.error}</div>}
 
                 <div className="adm-card flex flex-col gap-4">
                     <label style={{ fontSize: '0.9rem', fontWeight: 600 }}>
@@ -71,7 +69,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                         <input
                             value={form.name}
                             onChange={(e) => set('name', e.target.value)}
-                            className="adm-input" style={{ marginTop: '0.4rem' }}
+                            className="adm-input"
+                            style={{ marginTop: '0.4rem' }}
                         />
                     </label>
                     <label style={{ fontSize: '0.9rem', fontWeight: 600 }}>
@@ -80,7 +79,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                             value={form.description}
                             onChange={(e) => set('description', e.target.value)}
                             rows={3}
-                            className="adm-input" style={{ marginTop: '0.4rem' }}
+                            className="adm-input"
+                            style={{ marginTop: '0.4rem' }}
                         />
                     </label>
                     <div className="flex flex-wrap gap-5 text-sm">
@@ -98,7 +98,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                 type="number"
                                 value={form.order}
                                 onChange={(e) => set('order', Number(e.target.value))}
-                                className="adm-input" style={{ width: '5.5rem', padding: '0.4rem 0.6rem' }}
+                                className="adm-input"
+                                style={{ width: '5.5rem', padding: '0.4rem 0.6rem' }}
                             />
                         </label>
                         <label className="flex items-center gap-2">
@@ -115,7 +116,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                         <input
                             value={form.sender_token_label}
                             onChange={(e) => set('sender_token_label', e.target.value)}
-                            className="adm-input" style={{ marginTop: '0.4rem' }}
+                            className="adm-input"
+                            style={{ marginTop: '0.4rem' }}
                         />
                     </label>
 
@@ -128,7 +130,12 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                     set('tiers', [...form.tiers, { min_amount: 0, max_amount: 0, price_per_k: '0' }])
                                 }
                                 className="adm-btn"
-                                style={{ background: 'var(--accent-dim)', color: 'var(--accent)', padding: '0.3rem 0.8rem', fontSize: '0.78rem' }}
+                                style={{
+                                    background: 'var(--accent-dim)',
+                                    color: 'var(--accent)',
+                                    padding: '0.3rem 0.8rem',
+                                    fontSize: '0.78rem',
+                                }}
                             >
                                 + Add tier
                             </button>
@@ -147,7 +154,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                             ),
                                         )
                                     }
-                                    className="adm-input" style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
+                                    className="adm-input"
+                                    style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>–</span>
                                 <input
@@ -162,7 +170,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                             ),
                                         )
                                     }
-                                    className="adm-input" style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
+                                    className="adm-input"
+                                    style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>@</span>
                                 <input
@@ -176,7 +185,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                             ),
                                         )
                                     }
-                                    className="adm-input" style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
+                                    className="adm-input"
+                                    style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>/K</span>
                                 <button
@@ -203,7 +213,12 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                 type="button"
                                 onClick={() => set('receivers', [...form.receivers, { username: '', note: '' }])}
                                 className="adm-btn"
-                                style={{ background: 'var(--accent-dim)', color: 'var(--accent)', padding: '0.3rem 0.8rem', fontSize: '0.78rem' }}
+                                style={{
+                                    background: 'var(--accent-dim)',
+                                    color: 'var(--accent)',
+                                    padding: '0.3rem 0.8rem',
+                                    fontSize: '0.78rem',
+                                }}
                             >
                                 + Add receiver
                             </button>
@@ -221,7 +236,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                             ),
                                         )
                                     }
-                                    className="adm-input" style={{ flex: 1, padding: '0.4rem 0.6rem' }}
+                                    className="adm-input"
+                                    style={{ flex: 1, padding: '0.4rem 0.6rem' }}
                                 />
                                 <input
                                     value={receiver.note}
@@ -234,7 +250,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                             ),
                                         )
                                     }
-                                    className="adm-input" style={{ flex: 1, padding: '0.4rem 0.6rem' }}
+                                    className="adm-input"
+                                    style={{ flex: 1, padding: '0.4rem 0.6rem' }}
                                 />
                                 <button
                                     type="button"
@@ -253,7 +270,12 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                         ))}
                     </div>
 
-                    <button type="button" onClick={save} className="adm-btn adm-btn-accent" style={{ marginTop: '0.5rem' }}>
+                    <button
+                        type="button"
+                        onClick={save}
+                        className="adm-btn adm-btn-accent"
+                        style={{ marginTop: '0.5rem' }}
+                    >
                         Save Coin
                     </button>
                 </div>

@@ -126,7 +126,11 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
                                     payments.map((p, i) => (
                                         <div key={i} className="number-row">
                                             <span className="method-label-sm">{p.method_name}</span>
-                                            <CopyChip text={p.user_number} display={p.user_number} className="number-chip" />
+                                            <CopyChip
+                                                text={p.user_number}
+                                                display={p.user_number}
+                                                className="number-chip"
+                                            />
                                             <span style={{ color: 'var(--muted)', fontSize: '12px' }}>৳{p.amount}</span>
                                         </div>
                                     ))
@@ -140,7 +144,11 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
                         <div className="order-row">
                             <span className="order-row-label">Total</span>
                             <span className="order-row-val">
-                                <CopyChip text={order.total_amount} display={`৳ ${order.total_amount}`} className="amount-chip" />
+                                <CopyChip
+                                    text={order.total_amount}
+                                    display={`৳ ${order.total_amount}`}
+                                    className="amount-chip"
+                                />
                             </span>
                         </div>
                         <div className="order-row">
@@ -153,12 +161,22 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
 
                     <div className="card-actions">
                         {order.status !== 'approved' && (
-                            <button type="button" disabled={busy} className="btn-approve" onClick={() => quick('approve')}>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                className="btn-approve"
+                                onClick={() => quick('approve')}
+                            >
                                 <i className="fas fa-check-circle" /> Approve
                             </button>
                         )}
                         {order.status !== 'cancelled' && (
-                            <button type="button" disabled={busy} className="btn-cancel" onClick={() => quick('cancel')}>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                className="btn-cancel"
+                                onClick={() => quick('cancel')}
+                            >
                                 <i className="fas fa-circle-xmark" /> Cancel
                             </button>
                         )}

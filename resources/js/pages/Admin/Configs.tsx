@@ -113,23 +113,23 @@ export default function AdminConfigs(props: Props) {
                     Admin · <span>Configs</span>
                 </h1>
                 <AdminNav current="/admin/configs/" />
-                {flash?.status && (
-                    <div className="adm-success">{flash.status}</div>
-                )}
+                {flash?.status && <div className="adm-success">{flash.status}</div>}
 
                 <Section title="Bot Start Message">
                     <textarea
                         value={startText}
                         onChange={(e) => setStartText(e.target.value)}
                         rows={4}
-                        className="adm-textarea" style={{ marginBottom: '0.75rem' }}
+                        className="adm-textarea"
+                        style={{ marginBottom: '0.75rem' }}
                     />
                     <div className="flex gap-2">
                         <input
                             value={startButton}
                             onChange={(e) => setStartButton(e.target.value)}
                             placeholder="Button text"
-                            className="adm-input" style={{ flex: 1 }}
+                            className="adm-input"
+                            style={{ flex: 1 }}
                         />
                         <button
                             type="button"
@@ -152,7 +152,8 @@ export default function AdminConfigs(props: Props) {
                             value={botLink}
                             onChange={(e) => setBotLink(e.target.value)}
                             placeholder="https://t.me/yourbot"
-                            className="adm-input" style={{ flex: 1 }}
+                            className="adm-input"
+                            style={{ flex: 1 }}
                         />
                         <button
                             type="button"
@@ -169,21 +170,24 @@ export default function AdminConfigs(props: Props) {
                         value={about.title}
                         onChange={(e) => setAbout({ ...about, title: e.target.value })}
                         placeholder="Title"
-                        className="adm-textarea" style={{ marginBottom: '0.5rem' }}
+                        className="adm-textarea"
+                        style={{ marginBottom: '0.5rem' }}
                     />
                     <textarea
                         value={about.content}
                         onChange={(e) => setAbout({ ...about, content: e.target.value })}
                         rows={4}
                         placeholder="Content"
-                        className="adm-textarea" style={{ marginBottom: '0.5rem' }}
+                        className="adm-textarea"
+                        style={{ marginBottom: '0.5rem' }}
                     />
                     <div className="flex gap-2">
                         <input
                             value={about.icon_class}
                             onChange={(e) => setAbout({ ...about, icon_class: e.target.value })}
                             placeholder="Icon class (fas fa-info-circle)"
-                            className="adm-input" style={{ flex: 1 }}
+                            className="adm-input"
+                            style={{ flex: 1 }}
                         />
                         <button
                             type="button"
@@ -318,19 +322,22 @@ export default function AdminConfigs(props: Props) {
                             type="date"
                             value={report.target_date}
                             onChange={(e) => setReport({ ...report, target_date: e.target.value })}
-                            className="adm-input" style={{ width: 'auto', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
+                            className="adm-input"
+                            style={{ width: 'auto', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         />
                         <input
                             value={report.ok_list_file_name}
                             onChange={(e) => setReport({ ...report, ok_list_file_name: e.target.value })}
                             placeholder="OK list file name"
-                            className="adm-input" style={{ flex: 1, padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
+                            className="adm-input"
+                            style={{ flex: 1, padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         />
                         <input
                             value={report.total_ok_usernames}
                             onChange={(e) => setReport({ ...report, total_ok_usernames: e.target.value })}
                             placeholder="Total OK"
-                            className="adm-input" style={{ width: '6.5rem', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
+                            className="adm-input"
+                            style={{ width: '6.5rem', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         />
                         <button
                             type="button"

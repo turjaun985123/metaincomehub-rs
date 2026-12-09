@@ -26,9 +26,7 @@ export default function AdminSessions({ sessions }: { sessions: SessionItem[] })
                     Admin · <span>Sessions</span>
                 </h1>
                 <AdminNav current="/admin/sessions/" />
-                {flash?.status && (
-                    <div className="adm-success">{flash.status}</div>
-                )}
+                {flash?.status && <div className="adm-success">{flash.status}</div>}
                 <div className="mb-5">
                     <Link href="/admin/sessions/new/" className="adm-btn adm-btn-accent">
                         + New Session

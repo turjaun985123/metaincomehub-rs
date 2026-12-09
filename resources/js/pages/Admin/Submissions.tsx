@@ -37,12 +37,8 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                     Admin · <span>Submissions</span>
                 </h1>
                 <AdminNav current="/admin/submissions/" />
-                {flash?.error && (
-                    <div className="adm-error">{flash.error}</div>
-                )}
-                {flash?.status && (
-                    <div className="adm-success">{flash.status}</div>
-                )}
+                {flash?.error && <div className="adm-error">{flash.error}</div>}
+                {flash?.status && <div className="adm-success">{flash.status}</div>}
 
                 <div className="mb-4 flex flex-wrap items-center gap-2">
                     <select
@@ -124,7 +120,11 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
 
                 <div className="flex flex-col gap-2.5">
                     {submissions.map((s) => (
-                        <div key={s.id} className="adm-card flex flex-wrap items-center gap-x-4 gap-y-1" style={{ padding: '0.8rem 1rem', fontSize: '0.88rem' }}>
+                        <div
+                            key={s.id}
+                            className="adm-card flex flex-wrap items-center gap-x-4 gap-y-1"
+                            style={{ padding: '0.8rem 1rem', fontSize: '0.88rem' }}
+                        >
                             <span className="font-display font-bold">{s.username}</span>
                             <span style={{ color: 'var(--muted)' }}>{s.session_title}</span>
                             <span style={{ color: 'var(--muted)' }}>{s.target_date}</span>

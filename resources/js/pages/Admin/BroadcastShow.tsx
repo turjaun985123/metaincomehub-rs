@@ -59,12 +59,8 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
                     {active && ' · auto-refreshing'}
                 </p>
 
-                {flash?.error && (
-                    <div className="adm-error">{flash.error}</div>
-                )}
-                {flash?.status && (
-                    <div className="adm-success">{flash.status}</div>
-                )}
+                {flash?.error && <div className="adm-error">{flash.error}</div>}
+                {flash?.status && <div className="adm-success">{flash.status}</div>}
 
                 <div className="adm-card" style={{ marginBottom: '1.5rem' }}>
                     <div className="mb-1 text-xs font-semibold tracking-wide" style={{ color: 'var(--muted)' }}>
@@ -102,7 +98,12 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
                     </div>
 
                     {broadcast.status === 'draft' && (
-                        <button type="button" onClick={() => router.post(`/admin/broadcast/${broadcast.id}/send/`)} className="adm-btn adm-btn-accent" style={{ marginTop: '1.25rem' }}>
+                        <button
+                            type="button"
+                            onClick={() => router.post(`/admin/broadcast/${broadcast.id}/send/`)}
+                            className="adm-btn adm-btn-accent"
+                            style={{ marginTop: '1.25rem' }}
+                        >
                             <i className="fas fa-paper-plane mr-2" />
                             Confirm &amp; send to {broadcast.total_count} users
                         </button>
