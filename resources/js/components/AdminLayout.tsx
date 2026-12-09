@@ -18,10 +18,13 @@ interface NavItem {
 }
 
 /** Every admin section, in order. The desktop sidebar shows all of
- * them; the mobile tab bar shows the first four plus a "More" sheet
- * with the rest. */
+ * them; the mobile tab bar keeps its four fixed tabs (Dashboard,
+ * Orders, Coins, Broadcast) plus a "More" sheet with the rest —
+ * Analytics and Security live in the sheet on mobile (user order
+ * 2026-12-09). */
 const NAV: NavItem[] = [
     { href: '/admin/', label: 'Dashboard', icon: 'fa-solid fa-gauge-high' },
+    { href: '/admin/analytics/', label: 'Analytics', icon: 'fa-solid fa-chart-line' },
     { href: '/admin/orders/', label: 'Orders', icon: 'fa-solid fa-receipt' },
     { href: '/admin/coins/', label: 'Coins', icon: 'fa-solid fa-coins' },
     { href: '/admin/broadcast/', label: 'Broadcast', icon: 'fa-solid fa-tower-broadcast' },
@@ -29,13 +32,16 @@ const NAV: NavItem[] = [
     { href: '/admin/sessions/', label: 'Instagram', icon: 'fa-brands fa-instagram' },
     { href: '/admin/submissions/', label: 'Submissions', icon: 'fa-solid fa-file-arrow-up' },
     { href: '/admin/configs/', label: 'Configs', icon: 'fa-solid fa-sliders' },
+    { href: '/admin/security/', label: 'Security', icon: 'fa-solid fa-shield-halved' },
 ];
 
-const TABS: NavItem[] = NAV.slice(0, 4);
-const MORE_LINKS: NavItem[] = NAV.slice(4);
+const TAB_HREFS = ['/admin/', '/admin/orders/', '/admin/coins/', '/admin/broadcast/'];
+const TABS: NavItem[] = NAV.filter((item) => TAB_HREFS.includes(item.href));
+const MORE_LINKS: NavItem[] = NAV.filter((item) => !TAB_HREFS.includes(item.href));
 
 const TITLES: Record<string, string> = {
     '/admin/': 'Dashboard',
+    '/admin/analytics/': 'Analytics',
     '/admin/orders/': 'Orders',
     '/admin/coins/': 'Coins',
     '/admin/broadcast/': 'Broadcast',
@@ -43,6 +49,7 @@ const TITLES: Record<string, string> = {
     '/admin/sessions/': 'Instagram',
     '/admin/submissions/': 'Submissions',
     '/admin/configs/': 'Configs',
+    '/admin/security/': 'Security',
 };
 
 /**

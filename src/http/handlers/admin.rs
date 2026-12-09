@@ -375,13 +375,9 @@ pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
     for order in &recent {
         recent_orders.push(order_view(order).await);
     }
-    // Security card (user design 2026-12-09): the signed-in admin's
-    // saved recovery Telegram ID for /admin/forgottenpassword.
-    let recovery_telegram_id = user.recovery_telegram_id.map(|id| id.to_string()).unwrap_or_default();
-    Ok(inertia::render(
-        "Admin/Dashboard",
-        props! { stats, recent_orders, recovery_telegram_id },
-    ))
+    // The password-recovery card that used to sit here moved to its
+    // own Security section (/admin/security/) — user order 2026-12-09.
+    Ok(inertia::render("Admin/Dashboard", props! { stats, recent_orders }))
 }
 
 // ── Orders ───────────────────────────────────────────────────────────

@@ -808,6 +808,38 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   `process_report_dm_names_deactivated_payment_methods`; unit test
   in `admin_instagram.rs` asserts the workbook's money cells are
   numeric.
+- **2026-12-09 — Admin Analytics section + Security becomes its own
+  section** (user order: "Admin panel e analytics diye dio sundor
+  kore; security dashboard e deoa lagbe na; configs er por security
+  section toiri koro"). Two panel additions with no source
+  counterpart (the source has no analytics page):
+  1. **Analytics** at `/admin/analytics/`, nav right after Dashboard
+     (desktop sidebar; in the mobile More sheet — the bottom tab bar
+     keeps its four fixed tabs). Every number is computed from the
+     live tables per request: total orders, approved revenue (sum of
+     approved `total_amount`), Telegram profiles, broadcast messages
+     sent (sum of `sent_count`), total Instagram OKs, coin count; a
+     14-day orders chart and a 14-day submissions chart with
+     **Asia/Dhaka day boundaries** (stored UTC timestamps converted
+     into that zone before bucketing — the framework clock itself is
+     UTC-only, `docs/time.md`); an order-status split
+     (pending/approved/cancelled); and a per-coin orders + approved
+     table. Pure CSS bars, no chart library; empty states render
+     zeroed with "No orders in the last 14 days." Tests:
+     `tests/admin_analytics.rs` (seeded two-day aggregates via clock
+     travel, empty-DB render, non-admin 403).
+  2. **Security** at `/admin/security/`, nav after Configs in both
+     shells (mobile: More sheet). The password-recovery card moved
+     off the Dashboard unchanged — same advisory text, same form,
+     same `POST /admin/security/recovery-telegram/` endpoint; the
+     save handler now redirects back to `/admin/security/` instead of
+     `/admin/` so the flash lands on the page holding the form. The
+     Dashboard keeps its stat cards, needs-attention links and
+     recent orders, and no longer receives the
+     `recovery_telegram_id` prop. Tests: the save-flow test in
+     `tests/admin_forgot.rs` now targets the Security page (valid
+     save, non-numeric rejection, non-admin 403 on both the page and
+     the endpoint) and asserts the Dashboard prop is gone.
 
 ## Upgrades
 

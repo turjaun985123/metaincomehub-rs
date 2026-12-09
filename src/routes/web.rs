@@ -2,8 +2,8 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram, links, payments,
-    telegram_auth,
+    admin, admin_analytics, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram,
+    links, payments, telegram_auth,
 };
 
 pub fn routes(route: &mut Router) {
@@ -70,7 +70,7 @@ pub fn routes(route: &mut Router) {
     // 2026-12-09): NO link from the login page — the recovery page
     // lives at this unlinked URL, which admins save ahead of time
     // together with the recovery Telegram ID stored on their account
-    // (Dashboard Security card). The code is sent by the bot to that
+    // (Security page). The code is sent by the bot to that
     // saved ID. Both POSTs are throttled like the login POST.
     route.get("/admin/forgottenpassword/", admin_auth::forgotten_page);
     route
@@ -86,6 +86,7 @@ pub fn routes(route: &mut Router) {
     route
         .post("/admin/forgottenpassword/password/", admin_auth::forgotten_password_set)
         .middleware(Throttle::per_minute(10).bucket("admin-forgotten-password"));
+    route.get("/admin/security/", admin_auth::security_page);
     route.post("/admin/security/recovery-telegram/", admin_auth::save_recovery_telegram);
 
     // Custom admin panel (is_admin-gated inside the handlers). The
@@ -100,6 +101,7 @@ pub fn routes(route: &mut Router) {
     route.post("/admin/broadcast/", admin::broadcast_store);
     // Literal-ish order: {id} routes after the index/store pair.
     route.get("/admin/", admin::dashboard);
+    route.get("/admin/analytics/", admin_analytics::analytics);
     route.get("/admin/orders/", admin::orders_index);
     route.get("/admin/orders/{order_id}/", admin::order_show);
     route.post("/admin/orders/bulk/", admin::orders_bulk);

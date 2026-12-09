@@ -5,7 +5,7 @@
 //! SAME credentials as the bot `/admin` login (`bot_admin.rs`): a `User`
 //! matched by email or name, `is_admin` required, framework hash check.
 
-use laravel::auth::Auth;
+use laravel::auth::{Auth, Authenticated};
 use laravel::config::Section;
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
@@ -96,7 +96,7 @@ pub async fn logout(auth: Auth<User>) -> laravel::Result<Response> {
 // link on the login page. The recovery page lives at the unlinked
 // /admin/forgottenpassword URL, which admins save ahead of time —
 // together with the recovery Telegram ID they store on their account
-// from the Dashboard Security card. A reset code is sent by the bot
+// from the Security page. A reset code is sent by the bot
 // to that SAVED Telegram ID only, and the page identifies the
 // account by that same ID alone (user ruling 2026-12-09: Telegram
 // ID only — no username/user-id entry). Flow (user, 2026-12-09):
@@ -406,12 +406,23 @@ pub async fn forgotten_password_set(session: Session, request: Request) -> larav
     Ok(Redirect::to("/admin/login/").into_response())
 }
 
+/// Admin Security page (user order 2026-12-09): the password-recovery
+/// card moved off the Dashboard into its own section, after Configs.
+/// It carries the signed-in admin's saved recovery Telegram ID.
+pub async fn security_page(user: Authenticated<User>) -> laravel::Result<Page> {
+    if !user.is_admin {
+        return Err(laravel::abort(403));
+    }
+    let recovery_telegram_id = user.recovery_telegram_id.map(|id| id.to_string()).unwrap_or_default();
+    Ok(inertia::render("Admin/Security", props! { recovery_telegram_id }))
+}
+
 #[laravel::input]
 pub struct RecoveryTelegramInput {
     pub telegram_id: Option<String>,
 }
 
-/// Dashboard Security card: save (or clear) the signed-in admin's
+/// Security page form: save (or clear) the signed-in admin's
 /// recovery Telegram ID — the chat the forgotten-password code is
 /// sent to. It must be set ahead of time, before the password is ever
 /// forgotten; there is deliberately no way to set it while locked out.
@@ -434,11 +445,11 @@ pub async fn save_recovery_telegram(auth: Auth<User>, request: Request) -> larav
                     "error",
                     "Recovery Telegram ID must be a number (your Telegram user ID).",
                 )?;
-                return Ok(Redirect::to("/admin/").into_response());
+                return Ok(Redirect::to("/admin/security/").into_response());
             }
         }
     };
     update!(user { recovery_telegram_id }).await?;
     inertia::flash("status", "Recovery Telegram ID saved.")?;
-    Ok(Redirect::to("/admin/").into_response())
+    Ok(Redirect::to("/admin/security/").into_response())
 }

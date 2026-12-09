@@ -2,7 +2,7 @@
 //! design (2026-12-09). No link from the login page: the recovery
 //! page lives at the unlinked /admin/forgottenpassword URL, and the
 //! bot sends the one-time code to the recovery Telegram ID the admin
-//! saved ahead of time on their account (Dashboard Security card).
+//! saved ahead of time on their account (Security page).
 //! The page identifies the account by that Telegram ID ONLY (user
 //! ruling 2026-12-09: usernames / user IDs must not trigger a code —
 //! otherwise anyone could spray meaningless requests). Only the
@@ -412,24 +412,37 @@ async fn unknown_telegram_id_gets_the_identical_generic_response(app: Applicatio
 }
 
 #[laravel::test(app = app_with_telegram)]
-async fn recovery_id_is_saved_from_the_dashboard_security_card(app: Application) {
+async fn recovery_id_is_saved_from_the_security_page(app: Application) {
     let _http = fake_telegram!();
     let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, None).await;
 
-    // The dashboard carries the saved value as a prop.
+    // The Security page carries the saved value as a prop…
+    app.get("/admin/security/")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/Security")
+        .equals("recovery_telegram_id", "");
+
+    // …and the Dashboard no longer does (the card moved out).
     app.get("/admin/")
         .acting_as(&admin)
         .await
         .assert_ok()
         .assert_inertia()
         .component("Admin/Dashboard")
-        .equals("recovery_telegram_id", "");
+        .missing("recovery_telegram_id");
+
+    // Non-admins cannot open the Security page.
+    let member = make_user("looker", "looker@telegram.local", "old-password-1", false, None).await;
+    app.get("/admin/security/").acting_as(&member).await.assert_forbidden();
 
     app.post("/admin/security/recovery-telegram/")
         .acting_as(&admin)
         .form([("telegram_id", "555020")])
         .await
-        .assert_redirect_to("/admin/");
+        .assert_redirect_to("/admin/security/");
 
     let after = User::find(admin.id).await.expect("query").expect("user");
     assert_eq!(after.recovery_telegram_id, Some(555020));
@@ -443,7 +456,7 @@ async fn recovery_id_is_saved_from_the_dashboard_security_card(app: Application)
         .acting_as(&admin)
         .form([("telegram_id", "not-a-number")])
         .await
-        .assert_redirect_to("/admin/");
+        .assert_redirect_to("/admin/security/");
     let after = User::find(admin.id).await.expect("query").expect("user");
     assert_eq!(after.recovery_telegram_id, Some(555020));
 
