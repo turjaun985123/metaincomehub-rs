@@ -348,9 +348,7 @@ export default function AdminCoins({ coins, hidden_coins }: Props) {
                 {flash?.status && <div className="adm-success">{flash.status}</div>}
 
                 <div className="flex flex-col gap-4">
-                    {orderedVisible.map((coin, index) =>
-                        renderCoinRow(coin, { index, total: orderedVisible.length }),
-                    )}
+                    {orderedVisible.map((coin, index) => renderCoinRow(coin, { index, total: orderedVisible.length }))}
                     {allCoins.length === 0 && <p className="adm-muted">No coins yet.</p>}
                 </div>
 
