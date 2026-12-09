@@ -3,7 +3,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use app::models::{Coin, Order, PriceTier, User};
+use app::models::{Coin, Order, PriceTier, TelegramProfile, User};
 
 async fn make_user(email: &str, is_admin: bool) -> User {
     create!(User {
@@ -289,6 +289,154 @@ async fn coin_hide_toggle_moves_coin_between_list_sections(app: Application) {
         .acting_as(&plain)
         .await
         .assert_forbidden();
+}
+
+async fn stored_order(id: i64) -> i64 {
+    Coin::find(id).await.expect("query").expect("coin").order
+}
+
+#[laravel::test]
+async fn coin_reorder_merges_visible_order_around_hidden_coins(app: Application) {
+    // User order 2026-12-09: reorder coins right on the list page.
+    // The endpoint takes the visible coins in their new order and
+    // merges them into the full list, so a hidden coin keeps its
+    // exact slot while everything is renumbered 0..n-1.
+    let admin = make_user("coins-reorder-admin@telegram.local", true).await;
+    let first = create!(Coin {
+        name: "FirstCoin",
+        description: "",
+        is_active: true,
+        order: 0,
+    })
+    .await
+    .expect("coin");
+    let hidden = create!(Coin {
+        name: "MiddleHidden",
+        description: "",
+        is_active: true,
+        order: 1,
+        is_hidden: true,
+    })
+    .await
+    .expect("coin");
+    let second = create!(Coin {
+        name: "SecondCoin",
+        description: "",
+        is_active: true,
+        order: 2,
+    })
+    .await
+    .expect("coin");
+    let third = create!(Coin {
+        name: "ThirdCoin",
+        description: "",
+        is_active: true,
+        order: 3,
+    })
+    .await
+    .expect("coin");
+
+    // Reverse the visible coins; the hidden coin sits at slot 1 and
+    // must keep that slot while the visible slots (0, 2, 3) refill.
+    app.post("/admin/coins/reorder/")
+        .acting_as(&admin)
+        .json(json!({ "coin_ids": [third.id, second.id, first.id] }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true }));
+    assert_eq!(stored_order(third.id).await, 0);
+    assert_eq!(stored_order(hidden.id).await, 1);
+    assert_eq!(stored_order(second.id).await, 2);
+    assert_eq!(stored_order(first.id).await, 3);
+
+    // The admin list props follow the new order.
+    app.get("/admin/coins/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Coins")
+        .equals("coins.0.name", "ThirdCoin")
+        .equals("coins.1.name", "SecondCoin")
+        .equals("coins.2.name", "FirstCoin")
+        .equals("hidden_coins.0.name", "MiddleHidden");
+
+    // A stale payload (a visible coin missing) is refused and the
+    // stored order does not move.
+    app.post("/admin/coins/reorder/")
+        .acting_as(&admin)
+        .json(json!({ "coin_ids": [first.id, second.id] }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": false, "error": "Coin list changed — reload and try again" }));
+    assert_eq!(stored_order(third.id).await, 0);
+    assert_eq!(stored_order(first.id).await, 3);
+
+    // The endpoint is admin-only, like every coin action.
+    let plain = make_user("coins-reorder-plain@telegram.local", false).await;
+    app.post("/admin/coins/reorder/")
+        .acting_as(&plain)
+        .json(json!({ "coin_ids": [third.id, second.id, first.id] }))
+        .await
+        .assert_forbidden();
+}
+
+#[laravel::test]
+async fn coin_reorder_drives_the_public_home_order(app: Application) {
+    // The public home list sorts by the same `order` column the
+    // reorder endpoint rewrites, so a list-page reorder is exactly
+    // what buyers see.
+    let admin = make_user("coins-reorder-pub-admin@telegram.local", true).await;
+    let viewer = make_user("coins-reorder-viewer@telegram.local", false).await;
+    create!(TelegramProfile {
+        user_id: viewer.id as i64,
+        telegram_id: 777002,
+        username: "viewer",
+    })
+    .await
+    .expect("profile");
+    let alpha = create!(Coin {
+        name: "AlphaCoin",
+        description: "",
+        is_active: true,
+        order: 0,
+    })
+    .await
+    .expect("coin");
+    let beta = create!(Coin {
+        name: "BetaCoin",
+        description: "",
+        is_active: true,
+        order: 1,
+    })
+    .await
+    .expect("coin");
+    for coin in [&alpha, &beta] {
+        create!(PriceTier {
+            coin_id: coin.id,
+            min_amount: laravel::numeric::Decimal::from(1000),
+            max_amount: laravel::numeric::Decimal::from(10000),
+            price_per_k: "50.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
+        })
+        .await
+        .expect("tier");
+    }
+
+    app.post("/admin/coins/reorder/")
+        .acting_as(&admin)
+        .json(json!({ "coin_ids": [beta.id, alpha.id] }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true }));
+
+    app.get("/coins/")
+        .acting_as(&viewer)
+        .with_session(json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_inertia()
+        .component("Coins/Home")
+        .equals("coins.0.name", "BetaCoin")
+        .equals("coins.1.name", "AlphaCoin");
 }
 
 fn coin_form(tiers_json: &str) -> Vec<(&str, &str)> {

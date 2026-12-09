@@ -622,6 +622,26 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   same uniform grid language (equal cells, 2 per row on phones,
   4 from 768px up, active pill filled mint). Broadcast's two-pill
   mode switch shares the classes and fills its row of two.
+- **2026-12-09 — List-page coin reorder** (user order: sitting on
+  `/admin/coins/` itself, change the coins' display order there;
+  the Order field inside Edit stays). Each visible coin row carries
+  a slim rail on its left edge (`.adm-coin-rail`): a drag grip
+  (the row becomes draggable only while the grip is held) plus
+  ↑ / ↓ step buttons with 36px targets, first/last disabled at the
+  ends. Dropping or stepping posts the visible ids in their new
+  order to `POST /admin/coins/reorder/`, which merges them into the
+  full list — the submitted sequence replaces the visible
+  subsequence of all coins sorted by the existing `order` column,
+  so hidden coins keep their exact slots — and renumbers 0..n-1.
+  A payload whose id set no longer matches the visible set is
+  refused (`{ok: false}`) and the client reloads, so the page never
+  shows an order the database does not have. The public home list
+  already sorts by the same `order` column, so the admin visible
+  order and the public order always match. The Hidden coins section
+  has no reorder controls. Tests: `tests/admin_orders.rs` (merge
+  around a hidden coin + renumbering, admin props follow, stale
+  payload refused without moving anything, non-admin forbidden,
+  public home order follows).
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the

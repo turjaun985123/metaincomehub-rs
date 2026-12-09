@@ -3777,6 +3777,51 @@ body {
         grid-auto-columns: 1fr;
     }
 }
+/* Reorder rail (list-page reorder, user order 2026-12-09): a slim
+   vertical rail on the visible row's left edge — ↑ / grip / ↓ —
+   outside the actions grid. The row only becomes draggable while
+   its grip is held, so the buttons and links keep their clicks. */
+.adm-coin-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    flex: none;
+}
+.adm-coin-rail-btn {
+    width: 2.25rem;
+    height: 2.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border);
+    background: var(--surface-800);
+    color: var(--muted);
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+.adm-coin-rail-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+.adm-coin-grip {
+    width: 2.25rem;
+    height: 2.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    cursor: grab;
+    touch-action: none;
+}
+.adm-coin-grip:active {
+    cursor: grabbing;
+}
+.adm-coin-row-drop {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
 .adm-label {
     display: block;
     font-size: 0.8rem;
