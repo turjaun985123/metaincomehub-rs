@@ -445,12 +445,7 @@ fn callback_calls(method: &str) -> usize {
         .count()
 }
 
-async fn make_order_direct(
-    coin_id: i64,
-    order_id: &str,
-    status: &str,
-    user_id: Option<i64>,
-) -> Order {
+async fn make_order_direct(coin_id: i64, order_id: &str, status: &str, user_id: Option<i64>) -> Order {
     create!(Order {
         order_id: order_id.to_string(),
         coin_id,
@@ -603,9 +598,7 @@ fn screenshot_hash_conflict_errors_are_recognised() {
         &laravel::Error::msg("UNIQUE constraint failed: orders.screenshot_hash")
     ));
     assert!(app::http::handlers::coins::is_screenshot_hash_conflict(
-        &laravel::Error::msg(
-            "duplicate key value violates unique constraint \"orders_screenshot_hash_key\""
-        )
+        &laravel::Error::msg("duplicate key value violates unique constraint \"orders_screenshot_hash_key\"")
     ));
     assert!(!app::http::handlers::coins::is_screenshot_hash_conflict(
         &laravel::Error::msg("UNIQUE constraint failed: orders.order_id")

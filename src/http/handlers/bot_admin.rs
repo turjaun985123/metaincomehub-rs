@@ -28,7 +28,8 @@ const ADMIN_LOCKOUT_WINDOW: std::time::Duration = std::time::Duration::from_secs
 
 type FailedLogins = std::collections::HashMap<i64, Vec<std::time::Instant>>;
 
-static ADMIN_FAILED_LOGINS: std::sync::Mutex<FailedLogins> = std::sync::Mutex::new(std::collections::HashMap::new());
+static ADMIN_FAILED_LOGINS: std::sync::LazyLock<std::sync::Mutex<FailedLogins>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 fn admin_login_locked_out(telegram_id: i64) -> bool {
     let mut attempts = ADMIN_FAILED_LOGINS.lock().unwrap_or_else(|p| p.into_inner());

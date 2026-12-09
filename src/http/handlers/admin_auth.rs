@@ -270,8 +270,7 @@ async fn issue_reset_code(user: &User, bot_token: &str) -> laravel::Result<()> {
     // an immediate retry is allowed. The caller still flashes the
     // same generic message (no enumeration) — the failure is logged
     // here instead of being claimed as a send.
-    let delivered =
-        telegram::send_message_plain(bot_token, recovery_telegram_id, &text, None).await;
+    let delivered = telegram::send_message_plain(bot_token, recovery_telegram_id, &text, None).await;
     match delivered {
         Ok(Some(_)) => Ok(()),
         Ok(None) => {

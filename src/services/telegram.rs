@@ -1060,9 +1060,7 @@ mod tests {
     #[test]
     fn fmt_timestamp_renders_in_asia_dhaka_not_utc() {
         // Audit B-M4: 2026-12-09T20:00Z is 2026-12-10 02:00 in Dhaka.
-        let ts = "2026-12-09T20:00:00Z"
-            .parse::<laravel::time::Timestamp>()
-            .expect("ts");
+        let ts = "2026-12-09T20:00:00Z".parse::<laravel::time::Timestamp>().expect("ts");
         assert_eq!(fmt_timestamp(&ts, "%b %d, %Y %H:%M"), "Dec 10, 2026 02:00");
         assert_eq!(fmt_timestamp(&ts, "%Y-%m-%d"), "2026-12-10");
     }

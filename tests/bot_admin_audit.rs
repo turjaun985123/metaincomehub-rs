@@ -59,7 +59,14 @@ async fn sixth_bad_attempt_locks_out_even_the_correct_password(app: Application)
 
     // …and the sixth attempt is refused WITHOUT a credential check:
     // even the correct password opens no session during lockout.
-    post_admin(&app, id, id, "private", "/admin botboss@telegram.local password-password").await;
+    post_admin(
+        &app,
+        id,
+        id,
+        "private",
+        "/admin botboss@telegram.local password-password",
+    )
+    .await;
     assert_eq!(session_count().await, 0);
 }
 
@@ -74,7 +81,14 @@ async fn login_below_the_limit_still_works(app: Application) {
     }
     assert_eq!(session_count().await, 0);
 
-    post_admin(&app, id, id, "private", "/admin botboss@telegram.local password-password").await;
+    post_admin(
+        &app,
+        id,
+        id,
+        "private",
+        "/admin botboss@telegram.local password-password",
+    )
+    .await;
     assert_eq!(session_count().await, 1);
 }
 
@@ -85,14 +99,35 @@ async fn admin_command_is_ignored_outside_private_chats(app: Application) {
     let id = 880004;
 
     // Correct credentials in a group chat: no session, no login.
-    post_admin(&app, id, -100555, "group", "/admin botboss@telegram.local password-password").await;
+    post_admin(
+        &app,
+        id,
+        -100555,
+        "group",
+        "/admin botboss@telegram.local password-password",
+    )
+    .await;
     assert_eq!(session_count().await, 0);
 
     // Same in a channel.
-    post_admin(&app, id, -100777, "channel", "/admin botboss@telegram.local password-password").await;
+    post_admin(
+        &app,
+        id,
+        -100777,
+        "channel",
+        "/admin botboss@telegram.local password-password",
+    )
+    .await;
     assert_eq!(session_count().await, 0);
 
     // The same credentials in a private chat work.
-    post_admin(&app, id, id, "private", "/admin botboss@telegram.local password-password").await;
+    post_admin(
+        &app,
+        id,
+        id,
+        "private",
+        "/admin botboss@telegram.local password-password",
+    )
+    .await;
     assert_eq!(session_count().await, 1);
 }

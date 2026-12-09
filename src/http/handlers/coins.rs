@@ -230,12 +230,7 @@ pub async fn calculate(_user: Authenticated<User>, Query(query): Query<Calculate
     let Some(coin_id) = query.coin_id.as_deref().and_then(|v| v.parse::<i64>().ok()) else {
         return Ok(bad("coin_id is required and must be an integer"));
     };
-    let amount: Decimal = query
-        .amount
-        .as_deref()
-        .unwrap_or("0")
-        .parse()
-        .unwrap_or_default();
+    let amount: Decimal = query.amount.as_deref().unwrap_or("0").parse().unwrap_or_default();
 
     let Ok(coin) = active_coin(coin_id).await else {
         return Ok(bad("No Coin matches the given query."));
@@ -772,9 +767,7 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
             .filter(|s| !s.is_empty())
             .is_none()
     {
-        tracing::error!(
-            "telegram webhook rejected: bot token is configured but TELEGRAM_WEBHOOK_SECRET is not set"
-        );
+        tracing::error!("telegram webhook rejected: bot token is configured but TELEGRAM_WEBHOOK_SECRET is not set");
         return Ok(json_response(403, json!({ "ok": false })));
     }
 
@@ -839,10 +832,7 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
     // (forwarded message, another chat) settles nothing.
     let configured_group = telegram_config.group_chat_id.as_deref().unwrap_or_default();
     if configured_group.is_empty() || chat_id.to_string() != configured_group {
-        tracing::warn!(
-            chat_id,
-            "order callback ignored: chat is not the configured group chat"
-        );
+        tracing::warn!(chat_id, "order callback ignored: chat is not the configured group chat");
         return Ok(json_response(200, json!({ "ok": true })));
     }
 
