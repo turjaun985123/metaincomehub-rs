@@ -644,7 +644,7 @@ async fn unreadable_ok_list_aborts_before_any_remark(app: Application) {
         )
         .form([("target_date", &today.to_string())])
         .await
-        .assert_redirect_to(&format!("/admin/sessions/{}/report/", session.id));
+        .assert_redirect_to(format!("/admin/sessions/{}/report/", session.id));
 
     let after = Submission::find(submission.id).await.expect("q").expect("submission");
     assert_eq!(after.ok_count, 1, "corrupt OK list must not reset ok_count");
@@ -677,7 +677,7 @@ async fn oversized_report_upload_is_rejected_before_parsing(app: Application) {
         )
         .form([("target_date", &today.to_string())])
         .await
-        .assert_redirect_to(&format!("/admin/sessions/{}/report/", session.id));
+        .assert_redirect_to(format!("/admin/sessions/{}/report/", session.id));
 
     let after = Submission::find(submission.id).await.expect("q").expect("submission");
     assert_eq!(after.ok_count, 0);
