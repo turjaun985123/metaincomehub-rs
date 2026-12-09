@@ -143,7 +143,7 @@ pub fn routes(route: &mut Router) {
     route.get("/admin/broadcast/{id}/", admin::broadcast_show);
     route.post("/admin/broadcast/{id}/send/", admin::broadcast_send);
 
-    route
-        .fallback(async || laravel::abort(404))
-        .without_middleware::<PreventRequestForgery>();
+    // laravel-rust 0.3.0: fallbacks only run for GET/HEAD, so the old
+    // PreventRequestForgery exemption workaround is gone (upgrade guide).
+    route.fallback(async || laravel::abort(404));
 }

@@ -1,10 +1,10 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// MetaIncomeHub domain tables, ported from the Django migrations
 /// (home 0001, payments 0001-0003, coins 0001-0010, telegram_auth 0001-0004,
 /// alllinks 0001-0007, instagram_work 0001-0006) preserving fields,
 /// defaults, uniques and the performance indexes added upstream.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema().create("home_buttons", |t| {
         t.id(); t.string("label").length(100); t.string("url").length(200);
         t.big_integer("order").default(0); t.boolean("is_active").default(true);

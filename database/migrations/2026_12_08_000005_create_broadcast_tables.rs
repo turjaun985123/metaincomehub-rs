@@ -1,10 +1,10 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Live-only feature (post-zip update, user screenshot 2026-12-08):
 /// Telegram broadcast with bot `/admin` login. Tables persist per-user
 /// deliveries so a broadcast resumes after restarts and never restarts
 /// from zero; `bot_blocked` marks profiles that blocked the bot (403).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("broadcasts", |t| {
             t.id();

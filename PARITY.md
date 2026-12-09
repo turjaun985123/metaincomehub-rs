@@ -437,6 +437,37 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   best-effort in the webhook and never breaks the start-message reply.
   Tests: `tests/webhook_start.rs` (7).
 
+## Upgrades
+
+- **2026-12-09 — laravel-rust 0.2.0 → 0.3.0** (user order: "Wave shesh
+  holei 0.3.0 upgrade koro", applied after the A–K wave shipped).
+  Followed `.agents/skills/upgrading-laravel-rust` and the 0.3.0
+  bundled `docs/upgrade.md` in full. Applied: (1) unified database
+  API — `laravel::db::AnyTransaction` → `laravel::db::Transaction` in
+  all 8 handwritten migrations (the cache/jobs tables use `tables!()`
+  macros); full-text search for the guide's rename list
+  (`AnyConnection`, `AnyQuery`, `AnyRow`, `AnyQueryResult`,
+  `AnyResultSet`, `connection_for`, `default_connection_for`,
+  `db::sqlx`, `sqlx::`, `*ConnectOptions`, `Backend`) found NO other
+  hits in `src/`, `database/`, `tests/`; the in-repo
+  `database-and-models` skill example was synced to the new names.
+  (2) Fallback cleanups — the web fallback's
+  `.without_middleware::<PreventRequestForgery>()` workaround removed
+  (the same exemption on the tg-login and webhook routes is NOT a
+  workaround — Telegram posts there carry no CSRF token — and stays);
+  the api.rs fallback removed so the framework's JSON 404 answers
+  unknown API URIs. (3) CSRF behaviour change — token mismatches now
+  return **403 + `TokenMismatch` + `X-CSRF-Error` header** instead of
+  419; the app had no 419/Page Expired handling anywhere (searched
+  `src/`, `tests/`, `resources/`), so nothing to migrate. (4)
+  PostgreSQL binding casts — no raw SQL with unhinted parameters
+  exists in the app (the workstream-E user search filters in memory),
+  so no `$1::text` fixes were needed. `DATABASE_URL` handling is
+  unchanged in 0.3.0, so the session fix keeps working (the
+  `session_database` test guards it). Noted behaviour change: the
+  server now closes idle connections after 75 s (`SERVER_IDLE_TIMEOUT`
+  can raise it if a proxy ever needs longer).
+
 ## Parity status
 - (a) Closable: **EMPTY — all items above are checked.** Full parity reached
   in CI run **48139279800** (2026-12-08, commit `252ba7c`): Rust job green
