@@ -102,12 +102,12 @@ async fn analytics_aggregates_orders_submissions_and_counters(app: Application) 
     // Seed orders on two distinct Asia/Dhaka days by travelling the
     // app clock: 10:00 UTC is 16:00 in Dhaka, safely inside the day.
     app.travel_to(at("2026-12-07T10:00:00Z"));
-    make_order(&coin_a, "MIH-ANA-OLD1", "approved", "250.00").await;
+    make_order(&coin_a, "MIH-ANA-OLD1", "approved", "250").await;
     make_order(&coin_a, "MIH-ANA-OLD2", "pending", "90.00").await;
 
     app.travel_to(at("2026-12-09T10:00:00Z"));
     make_order(&coin_a, "MIH-ANA-NEW1", "approved", "100.00").await;
-    make_order(&coin_b, "MIH-ANA-NEW2", "approved", "50.00").await;
+    make_order(&coin_b, "MIH-ANA-NEW2", "approved", "50").await;
     make_order(&coin_b, "MIH-ANA-NEW3", "cancelled", "75.00").await;
 
     // Instagram submissions on the same two Dhaka days.
@@ -147,7 +147,7 @@ async fn analytics_aggregates_orders_submissions_and_counters(app: Application) 
         .component("Admin/Analytics")
         // Headline counters.
         .equals("stats.total_orders", 5)
-        .equals("stats.approved_revenue", "400.00")
+        .equals("stats.approved_revenue", "400")
         .equals("stats.total_users", 2)
         .equals("stats.broadcasts_sent", 7)
         .equals("stats.total_oks", 8)
@@ -160,9 +160,9 @@ async fn analytics_aggregates_orders_submissions_and_counters(app: Application) 
         .equals("orders_by_day.0.date", "2026-11-26")
         .equals("orders_by_day.13.date", "2026-12-09")
         .equals("orders_by_day.11.count", 2)
-        .equals("orders_by_day.11.approved_amount", "250.00")
+        .equals("orders_by_day.11.approved_amount", "250")
         .equals("orders_by_day.13.count", 3)
-        .equals("orders_by_day.13.approved_amount", "150.00")
+        .equals("orders_by_day.13.approved_amount", "150")
         .equals("orders_by_day.12.count", 0)
         // Instagram buckets mirror the same days.
         .equals("submissions_by_day.11.count", 1)
@@ -172,8 +172,8 @@ async fn analytics_aggregates_orders_submissions_and_counters(app: Application) 
         // Per-coin: busiest first.
         .equals("coin_stats.0.name", "CoinA")
         .equals("coin_stats.0.orders", 3)
-        .equals("coin_stats.0.approved_amount", "350.00")
+        .equals("coin_stats.0.approved_amount", "350")
         .equals("coin_stats.1.name", "CoinB")
         .equals("coin_stats.1.orders", 2)
-        .equals("coin_stats.1.approved_amount", "50.00");
+        .equals("coin_stats.1.approved_amount", "50");
 }

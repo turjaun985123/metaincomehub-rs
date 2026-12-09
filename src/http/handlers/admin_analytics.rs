@@ -117,7 +117,7 @@ pub async fn analytics(user: Authenticated<User>) -> laravel::Result<Page> {
             date: day.to_string(),
             label: day_label(*day),
             count: day_counts[i],
-            approved_amount: day_approved[i].to_string(),
+            approved_amount: day_approved[i].normalized().to_string(),
         })
         .collect();
 
@@ -132,7 +132,7 @@ pub async fn analytics(user: Authenticated<User>) -> laravel::Result<Page> {
                 CoinStat {
                     name: coin.name.clone(),
                     orders: count,
-                    approved_amount: sum.to_string(),
+                    approved_amount: sum.normalized().to_string(),
                 },
             )
         })
@@ -167,10 +167,14 @@ pub async fn analytics(user: Authenticated<User>) -> laravel::Result<Page> {
         .collect();
 
     // ── Headline counters ────────────────────────────────────────
+    // Money strings are normalized before display: the two database
+    // drivers return different Decimal scales for the same value
+    // (SQLite "400", PostgreSQL "400.000000"), and the page should
+    // show one canonical form.
     let broadcasts_sent: i64 = Broadcast::query().get().await?.iter().map(|b| b.sent_count).sum();
     let stats = json!({
         "total_orders": orders.len() as i64,
-        "approved_revenue": approved_revenue.to_string(),
+        "approved_revenue": approved_revenue.normalized().to_string(),
         "total_users": TelegramProfile::query().count().await?,
         "broadcasts_sent": broadcasts_sent,
         "total_oks": total_oks,
