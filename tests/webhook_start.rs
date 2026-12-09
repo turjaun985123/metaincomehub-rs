@@ -209,14 +209,17 @@ fn start_payloads(chat_id: i64) -> Vec<serde_json::Value> {
 
 #[laravel::test]
 async fn start_message_sends_full_telegram_styles(_app: Application) {
-    seed_start_message("**Welcome** _friend_ __vip__ ~~old~~ ||secret|| `code` [Join](https://t.me/example) v1.0!").await;
+    seed_start_message("**Welcome** _friend_ __vip__ ~~old~~ ||secret|| `code` [Join](https://t.me/example) v1.0!")
+        .await;
 
     let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
         START_SENT.lock().expect("lock").push(request.data().clone());
         client::response().json(json!({ "ok": true, "result": {} }))
     });
 
-    telegram::send_start_message("123456:fake-token", 777001).await.expect("start send");
+    telegram::send_start_message("123456:fake-token", 777001)
+        .await
+        .expect("start send");
 
     let mine = start_payloads(777001);
     assert_eq!(mine.len(), 1);
@@ -249,7 +252,9 @@ async fn start_message_parse_error_falls_back_to_plain_text(_app: Application) {
         }
     });
 
-    telegram::send_start_message("123456:fake-token", 777002).await.expect("start send");
+    telegram::send_start_message("123456:fake-token", 777002)
+        .await
+        .expect("start send");
 
     let mine = start_payloads(777002);
     assert_eq!(mine.len(), 2, "formatted attempt + plain fallback");
@@ -271,7 +276,9 @@ async fn start_message_with_malformed_styles_still_delivers(_app: Application) {
         client::response().json(json!({ "ok": true, "result": {} }))
     });
 
-    telegram::send_start_message("123456:fake-token", 777003).await.expect("start send");
+    telegram::send_start_message("123456:fake-token", 777003)
+        .await
+        .expect("start send");
 
     // The unclosed marker degrades to escaped plain text inside the
     // MarkdownV2 payload — one send, no rejection, no fallback needed.
