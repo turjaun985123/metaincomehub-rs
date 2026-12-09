@@ -165,7 +165,7 @@ jobs:
                   tar -czf "metaincomehub-rs-${GITHUB_SHA::7}.tar.gz" -C dist "metaincomehub-rs-${GITHUB_SHA::7}"
                   sha256sum "metaincomehub-rs-${GITHUB_SHA::7}.tar.gz" > "metaincomehub-rs-${GITHUB_SHA::7}.tar.gz.sha256"
             - name: Upload artifact
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: metaincomehub-rs-${{ github.sha }}
                   path: |
@@ -222,7 +222,7 @@ jobs:
                   tar -czf "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz" -C dist "metaincomehub-rs-sqlite-${GITHUB_SHA::7}"
                   sha256sum "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz" > "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz.sha256"
             - name: Upload artifact
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: metaincomehub-rs-sqlite-${{ github.sha }}
                   path: |
