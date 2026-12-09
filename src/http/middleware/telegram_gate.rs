@@ -34,6 +34,13 @@ fn redirect_to(path: &str) -> Response {
     Response::new("").with_status(302).with_header("location", path)
 }
 
+/// The panel is exempt from both gates (skip lists below), but the
+/// prefix entries only cover `/admin/…` — the router also serves the
+/// dashboard at the bare `/admin` spelling, which must skip too.
+fn in_admin(path: &str) -> bool {
+    path == "/admin" || path.starts_with("/admin/")
+}
+
 async fn profile_for(auth: &Auth<User>) -> laravel::Result<Option<TelegramProfile>> {
     let Some(user) = auth.user().await? else {
         return Ok(None);
@@ -57,7 +64,7 @@ async fn profile_for(auth: &Auth<User>) -> laravel::Result<Option<TelegramProfil
 #[middleware]
 pub async fn telegram_check(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path().to_string();
-    if TELEGRAM_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
+    if in_admin(&path) || TELEGRAM_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
         return Ok(next.run(request).await);
     }
 
@@ -102,7 +109,7 @@ pub async fn telegram_check(auth: Auth<User>, request: Request, next: Next) -> l
 #[middleware]
 pub async fn ban_check(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path().to_string();
-    if BAN_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
+    if in_admin(&path) || BAN_CHECK_SKIP.iter().any(|p| path.starts_with(p)) {
         return Ok(next.run(request).await);
     }
 
