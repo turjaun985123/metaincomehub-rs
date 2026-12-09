@@ -223,6 +223,43 @@ live-only features surface, they get added to this list the same way.
   disk `coins/` served at `/storage/coins/…`), list + detail render the
   photo at the icon slot's size/radius, fa-coins fallback when unset.
 
+## Gate & access rules (user order 2026-12-09 — "without telegram every page
+will show required telegram, and for admin panel no need telegram requirement")
+
+Deep audit of `src/http/middleware/telegram_gate.rs` + every handler's auth
+extractor against the source's `metaincomehub/middleware.py`
+(TelegramCheckMiddleware + BanCheckMiddleware, skip lists, cookie logic) and
+the source views' `@login_required` map (`LOGIN_URL = '/require-telegram/'`).
+
+| # | Rule | Original (Django) | RS before audit | Verdict |
+|---|------|-------------------|-----------------|---------|
+| 1 | Guests on public pages | Every public view `@login_required` → redirect to `/require-telegram/` | `Authenticated<User>` extractor → framework redirects to `require_telegram` (marked `#[auth::page(login)]`, the source's LOGIN_URL) | ✅ match |
+| 2 | Telegram user outside the WebView | Profile holder whose `tg_web_check` cookie ≠ session `tg_web_token` → 302 `/require-telegram/`, cookie deleted | Identical check in `telegram_check` | ✅ match |
+| 3 | Telegram user inside the WebView | Cookie == session token → request passes | Identical | ✅ match |
+| 4 | Gate exemptions | tg-login, require-telegram, `/admin/`, `/static/`, `/media/` (ban gate also `/banned/`) | Same, plus `/build/` (Vite assets — the RS `/static/` equivalent) | ✅ match |
+| 5 | Uploaded media | `/media/` skipped by BOTH middlewares | Uploads served at `/storage/` (coin photos) but **not** skipped | 🔧 **fixed** — `/storage/` added to both skip lists |
+| 6 | Banned users | Banned profile → 302 `/banned/` on public pages; `/banned/` itself exempt from the ban gate | Identical in `ban_check` | ✅ match |
+| 7 | Expired suspensions | Auto-cleared (`is_banned=False`, `banned_until=None`), request passes | Identical | ✅ match |
+| 8 | Admin panel vs Telegram gate | Django admin entirely outside both gates, with its own username/password login | `/admin/` skipped by both gates ✅, but **no web login existed** — only Telegram initData sign-in, so the panel was unreachable from a browser | 🔧 **fixed** — web admin login added (below) |
+| 9 | Admin authorization | Admin session only | Handlers require `Authenticated` + `is_admin` only; no TelegramProfile dependency (Inertia share treats the profile as optional) | ✅ match |
+| 10 | Banned profile vs admin session | Ban gate skips `/admin/` — a banned profile cannot block the admin login | Identical; now test-proven (`gate_matrix.rs`) | ✅ match |
+| 11 | Telegram webhook | Public URL, no session (bot-server calls) | Public route, secret-header verified | ✅ match |
+| 12 | Work-method thumbnails | `thumbnail_proxy` has NO `@login_required` (public) | No auth extractor (public) | ✅ match (source behaviour kept) |
+| 13 | Signed-in user without a Telegram profile (e.g. web admin) on public pages | Both middlewares bind profile holders only → passes; views need only a session | Identical | ✅ match (documented nuance of the source design) |
+| 14 | `/api/version` | — (no such URL) | Framework scaffold endpoint in the API group; exposes only the framework version string, no app data | ⚪ kept (scaffold) |
+
+Web admin login (row 8 fix, same wave): `GET /admin/login/` renders a login
+page in the project's design language; `POST /admin/login/` authenticates
+exactly like the bot `/admin` command (User by email or name, `is_admin`
+required, framework hash check), establishes the web session via
+`auth.login` (the tg-login mechanism) and redirects to `/admin/`; failures
+return one generic "Invalid username or password." (no enumeration); the
+POST is throttled (10/min, own bucket). `POST /admin/logout/` clears the
+session; linked from the admin nav. The login page is deliberately NOT
+marked `#[auth::page(login)]` — `require_telegram` keeps that mark so
+guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
+`tests/gate_matrix.rs` (7) cover the matrix rows 1, 2, 3, 5, 6, 7, 8, 10.
+
 ## Parity status
 - (a) Closable: **EMPTY — all items above are checked.** Full parity reached
   in CI run **48139279800** (2026-12-08, commit `252ba7c`): Rust job green

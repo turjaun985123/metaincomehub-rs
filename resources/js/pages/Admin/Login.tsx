@@ -14,10 +14,14 @@ export default function AdminLogin() {
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
-        router.post('/admin/login/', { username, password }, {
-            onStart: () => setProcessing(true),
-            onFinish: () => setProcessing(false),
-        });
+        router.post(
+            '/admin/login/',
+            { username, password },
+            {
+                onStart: () => setProcessing(true),
+                onFinish: () => setProcessing(false),
+            },
+        );
     };
 
     return (
@@ -28,8 +32,8 @@ export default function AdminLogin() {
                     Admin · <span>Login</span>
                 </h1>
                 <p className="adm-muted" style={{ marginBottom: '1.25rem' }}>
-                    Sign in with your admin username and password — the same credentials as the bot{' '}
-                    <code>/admin</code> command.
+                    Sign in with your admin username and password — the same credentials as the bot <code>/admin</code>{' '}
+                    command.
                 </p>
 
                 {flash?.error && <div className="adm-error">{flash.error}</div>}

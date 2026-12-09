@@ -7,22 +7,26 @@ use laravel::model::update;
 
 use crate::models::{TelegramProfile, User};
 
-const TELEGRAM_CHECK_SKIP: [&str; 6] = [
+const TELEGRAM_CHECK_SKIP: [&str; 7] = [
     "/api/auth/tg-login/",
     "/require-telegram/",
     "/admin/",
     "/static/",
     "/media/",
+    // RS equivalent of the source's `/media/` skip: uploaded files are
+    // served from the public disk under `/storage/` (e.g. coin photos).
+    "/storage/",
     "/build/",
 ];
 
-const BAN_CHECK_SKIP: [&str; 7] = [
+const BAN_CHECK_SKIP: [&str; 8] = [
     "/api/auth/tg-login/",
     "/require-telegram/",
     "/banned/",
     "/admin/",
     "/static/",
     "/media/",
+    "/storage/",
     "/build/",
 ];
 
