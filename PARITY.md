@@ -604,6 +604,24 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   (`object-position: left center`), where the coin artwork sits in
   such screenshot-style photos. CSS/markup only; the ConfirmModal
   wiring and toggle logic are untouched.
+  **Same pass, two more phone-screenshot fixes:** (a) the mobile
+  app-bar could overlap page content — its sticky positioning
+  inside the flex shell with a translucent blurred background let
+  content show half-hidden under it. On mobile the bar is now
+  `position: fixed` with a solid `#0f1520` background, and
+  `.admin-shell-main` reserves exactly its height
+  (`3.5rem + safe-area`) as top padding, so content always starts
+  below it on every admin page; the desktop shell keeps its
+  in-flow sticky bar (now also solid) and needs no reservation.
+  The public site's fixed header was checked and already reserves
+  its height (`pt-16` on the content wrapper) — unchanged. At
+  ≤640px the bar also drops the user name (avatar initial stays)
+  and tightens its spacing so brand + section title + user +
+  logout stop fighting for one line. (b) The Configs pill
+  sub-navigation wrapped as ragged uneven pills; it is now the
+  same uniform grid language (equal cells, 2 per row on phones,
+  4 from 768px up, active pill filled mint). Broadcast's two-pill
+  mode switch shares the classes and fills its row of two.
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the

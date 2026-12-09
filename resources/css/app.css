@@ -3346,12 +3346,12 @@ body {
     background: var(--bg);
 }
 .admin-appbar {
-    position: sticky;
+    position: fixed;
     top: 0;
+    right: 0;
+    left: 0;
     z-index: 40;
-    background: rgba(15, 21, 32, 0.85);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: #0f1520;
     border-bottom: 1px solid var(--border);
     padding-top: env(safe-area-inset-top);
 }
@@ -3432,6 +3432,27 @@ body {
 .admin-icon-btn:hover {
     border-color: var(--accent);
     color: var(--accent);
+}
+/* Small phones: the app-bar carries brand + section title + user +
+   logout on one line — drop the user name (the avatar initial stays)
+   and tighten the spacing so nothing is squeezed. */
+@media (max-width: 640px) {
+    .admin-appbar-inner {
+        gap: 0.5rem;
+        padding: 0 0.75rem;
+    }
+    .admin-appbar-brand {
+        gap: 0.5rem;
+    }
+    .admin-appbar-brandmark .logo-text {
+        font-size: 0.92rem;
+    }
+    .admin-appbar-actions {
+        gap: 0.5rem;
+    }
+    .admin-appbar-name {
+        display: none;
+    }
 }
 .admin-main {
     flex: 1;
@@ -3556,6 +3577,11 @@ body {
     min-width: 0;
     min-height: 100vh;
     min-height: 100dvh;
+    /* Reserve exactly the fixed mobile app-bar's height (3.5rem
+       inner + its safe-area padding) so page content always starts
+       below the bar; the desktop shell below drops the reservation
+       because its bar is sticky in-flow. */
+    padding-top: calc(3.5rem + env(safe-area-inset-top));
 }
 .admin-side-link {
     display: flex;
@@ -3627,6 +3653,14 @@ body {
         gap: 0.75rem;
         border-top: 1px solid var(--border);
         padding-top: 1rem;
+    }
+    .admin-appbar {
+        position: sticky;
+        right: auto;
+        left: auto;
+    }
+    .admin-shell-main {
+        padding-top: 0;
     }
     .admin-appbar-brandmark {
         display: none;
@@ -4404,19 +4438,32 @@ body {
     font-size: 15px;
 }
 
-/* Configs group sub-navigation (workstream I): pill row that wraps on
-   mobile and sits in the wide content column on desktop. */
+/* Configs group sub-navigation (workstream I): a uniform grid of
+   equal cells (2 per row on phones, 4 per row from tablet width up
+   when the nav has that many groups) instead of a wrapping flex row
+   of uneven pills; the active pill is filled mint, the same active
+   language as the Orders segments and the coin toggles. Broadcast's
+   two-pill mode switch shares the classes and simply fills its row
+   of two. */
 .admin-configs-nav {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
     margin-bottom: 1.5rem;
+}
+@media (min-width: 768px) {
+    .admin-configs-nav:has(> :nth-child(3)) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
 }
 .admin-configs-pill {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 0.45rem;
-    padding: 0.5rem 0.95rem;
+    min-height: 2.75rem;
+    height: 100%;
+    padding: 0.5rem 0.6rem;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.1);
     background: rgba(255, 255, 255, 0.04);
@@ -4427,7 +4474,7 @@ body {
     white-space: nowrap;
 }
 .admin-configs-pill.is-active {
-    background: var(--accent-dim);
-    border-color: rgba(0, 230, 138, 0.45);
-    color: var(--accent);
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #0a0e17;
 }
