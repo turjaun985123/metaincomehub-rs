@@ -89,7 +89,7 @@ pub async fn users_index(user: Authenticated<User>, Query(query): Query<UsersQue
                 | TelegramProfile::user_id.is_in(matching_user_ids.clone());
             if q.chars().all(|c| c.is_ascii_digit()) {
                 let pattern = format!("%{q}%");
-                condition = condition | laravel::db::raw!("CAST(telegram_id AS TEXT) LIKE {pattern}");
+                condition |= laravel::db::raw!("CAST(telegram_id AS TEXT) LIKE {pattern}");
             }
             builder = builder.filter(condition);
         }
