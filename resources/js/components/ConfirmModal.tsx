@@ -14,11 +14,7 @@ interface Props {
 export default function ConfirmModal({ open, message, confirmLabel, onConfirm, onCancel }: Props) {
     if (!open) return null;
     return (
-        <div
-            className="adm-modal-overlay"
-            onClick={onCancel}
-            role="presentation"
-        >
+        <div className="adm-modal-overlay" onClick={onCancel} role="presentation">
             <div
                 className="adm-modal"
                 role="alertdialog"
