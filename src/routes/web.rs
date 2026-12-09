@@ -138,6 +138,7 @@ pub fn routes(route: &mut Router) {
     route.get("/admin/configs/about/", admin_configs::configs_about);
     route.get("/admin/configs/links/", admin_configs::configs_links);
     route.get("/admin/configs/methods/", admin_configs::configs_methods);
+    route.get("/admin/configs/payments/", admin_configs::configs_payments);
     route.get("/admin/configs/reports/", admin_configs::configs_reports);
     route.post("/admin/configs/start-message/", admin_configs::start_message_save);
     route.post("/admin/configs/required/", admin_configs::required_config_save);

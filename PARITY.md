@@ -443,6 +443,18 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   page renders nothing else). Tests: `tests/admin_configs.rs` (each
   group page's props contain only its own forms) +
   `tests/admin_instagram.rs` redirect updates.
+- **2026-12-09 — Configs Methods group split in two** (user order:
+  "config er vitor method ar payment method alada section hobe").
+  Presentation only, same discipline as the group-pages split: the
+  pill nav now shows **Work Methods** (`/admin/configs/methods/` —
+  work methods only) and **Payment Methods** (`/admin/configs/payments/`
+  — global payment methods only, new `configs_payments` handler).
+  Each handler passes only its own group's props; global-method
+  save/delete now redirect to `/admin/configs/payments/` instead of
+  `/admin/configs/methods/`. No endpoint URLs, field names, or CRUD
+  logic changed. Tests: `tests/admin_configs.rs` (both pages render
+  only their own card; save/delete redirects land on the right
+  group).
 - **2026-12-09 — `/start` registers the sender's profile** (user order:
   "/start dilei profile save koro"). The source's webhook answered `/start`
   with only the welcome message; profiles were created solely by WebApp

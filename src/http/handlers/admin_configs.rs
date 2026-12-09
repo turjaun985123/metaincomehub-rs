@@ -98,13 +98,10 @@ pub async fn configs_links(user: Authenticated<User>) -> laravel::Result<Page> {
     ))
 }
 
-/// Group: Methods — work methods + global payment methods.
+/// Group: Work Methods — work methods only (payment methods split
+/// into their own group, user order 2026-12-09).
 pub async fn configs_methods(user: Authenticated<User>) -> laravel::Result<Page> {
     require_admin(&user)?;
-    let globals = GlobalPaymentMethod::query()
-        .order_by(GlobalPaymentMethod::name.asc())
-        .get()
-        .await?;
     let methods = WorkMethod::query()
         .order_by(WorkMethod::created_at.desc())
         .get()
@@ -113,8 +110,23 @@ pub async fn configs_methods(user: Authenticated<User>) -> laravel::Result<Page>
         "Admin/Configs",
         props! {
             group => "methods",
-            global_methods => globals.iter().map(|g| json!({ "id": g.id, "name": g.name, "description": g.description, "is_active": g.is_active })).collect::<Vec<_>>(),
             work_methods => methods.iter().map(|m| json!({ "id": m.id, "title": m.title, "video_link": m.video_link, "thumbnail_telegram_file_id": m.thumbnail_telegram_file_id })).collect::<Vec<_>>(),
+        },
+    ))
+}
+
+/// Group: Payment Methods — global payment methods only.
+pub async fn configs_payments(user: Authenticated<User>) -> laravel::Result<Page> {
+    require_admin(&user)?;
+    let globals = GlobalPaymentMethod::query()
+        .order_by(GlobalPaymentMethod::name.asc())
+        .get()
+        .await?;
+    Ok(inertia::render(
+        "Admin/Configs",
+        props! {
+            group => "payments",
+            global_methods => globals.iter().map(|g| json!({ "id": g.id, "name": g.name, "description": g.description, "is_active": g.is_active })).collect::<Vec<_>>(),
         },
     ))
 }
@@ -289,7 +301,7 @@ pub async fn global_method_store(user: Authenticated<User>, request: Request) ->
         is_active: true,
     })
     .await?;
-    Ok(back_to("methods"))
+    Ok(back_to("payments"))
 }
 
 pub async fn global_method_delete(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
@@ -297,7 +309,7 @@ pub async fn global_method_delete(user: Authenticated<User>, Params(id): Params<
     if let Some(row) = GlobalPaymentMethod::find(id).await? {
         row.delete().await?;
     }
-    Ok(back_to("methods"))
+    Ok(back_to("payments"))
 }
 
 pub async fn apk_store(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {

@@ -4,7 +4,7 @@
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use app::models::User;
+use app::models::{GlobalPaymentMethod, User, WorkMethod};
 
 async fn make_admin() -> User {
     create!(User {
@@ -91,7 +91,19 @@ async fn each_group_page_renders_only_its_own_forms(app: Application) {
         .component("Admin/Configs")
         .equals("group", "methods")
         .has("work_methods")
+        .missing("global_methods")
+        .missing("apk_links")
+        .missing("about_config");
+
+    app.get("/admin/configs/payments/")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/Configs")
+        .equals("group", "payments")
         .has("global_methods")
+        .missing("work_methods")
         .missing("apk_links")
         .missing("about_config");
 
@@ -105,4 +117,37 @@ async fn each_group_page_renders_only_its_own_forms(app: Application) {
         .has("reports")
         .has("sessions")
         .missing("start_message");
+}
+
+/// Work/payment methods are separate groups now (user order
+/// 2026-12-09): each save/delete returns to its own group page.
+#[laravel::test]
+async fn method_saves_return_to_their_own_group(app: Application) {
+    let admin = make_admin().await;
+
+    app.post("/admin/configs/work-methods/")
+        .acting_as(&admin)
+        .form([("f1", "How to work"), ("f2", "https://youtu.be/x"), ("f3", "")])
+        .await
+        .assert_redirect_to("/admin/configs/methods/");
+    let work = WorkMethod::query().first().await.expect("q").expect("work method");
+    app.post(format!("/admin/configs/work-methods/{}/delete/", work.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/admin/configs/methods/");
+
+    app.post("/admin/configs/global-methods/")
+        .acting_as(&admin)
+        .form([("f1", "bKash"), ("f2", "Personal number")])
+        .await
+        .assert_redirect_to("/admin/configs/payments/");
+    let global = GlobalPaymentMethod::query()
+        .first()
+        .await
+        .expect("q")
+        .expect("global method");
+    app.post(format!("/admin/configs/global-methods/{}/delete/", global.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/admin/configs/payments/");
 }

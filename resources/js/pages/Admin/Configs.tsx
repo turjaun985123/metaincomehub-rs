@@ -28,7 +28,8 @@ const GROUPS: Array<{ key: string; label: string; icon: string }> = [
     { key: 'gate', label: 'Telegram Gate', icon: 'fas fa-door-open' },
     { key: 'about', label: 'About & Home', icon: 'fas fa-house' },
     { key: 'links', label: 'Links', icon: 'fas fa-link' },
-    { key: 'methods', label: 'Methods', icon: 'fas fa-briefcase' },
+    { key: 'methods', label: 'Work Methods', icon: 'fas fa-briefcase' },
+    { key: 'payments', label: 'Payment Methods', icon: 'fas fa-credit-card' },
     { key: 'reports', label: 'Reports', icon: 'fas fa-file-lines' },
 ];
 
@@ -103,7 +104,8 @@ function AddRow({ fields, submitPath }: { fields: Array<[string, string]>; submi
 /**
  * Admin configs (workstream I): one focused page per group, reached via
  * the pill sub-navigation — Bot & Messages, Telegram Gate, About & Home,
- * Links, Methods, Reports. Each page carries only its own settings.
+ * Links, Work Methods, Payment Methods, Reports. Each page carries only
+ * its own settings.
  */
 export default function AdminConfigs(props: Props) {
     const page = usePage();
@@ -329,7 +331,7 @@ export default function AdminConfigs(props: Props) {
                     </Section>
                 )}
 
-                {group === 'methods' && props.global_methods && (
+                {group === 'payments' && props.global_methods && (
                     <Section
                         title="Global Payment Methods"
                         desc="Payment methods users can save their own account numbers for."
