@@ -937,6 +937,8 @@ F-C5, F-C9, F-H1):
 - **F-D1** — new `advisories` CI job: RustSec check via
   `rustsec/audit-check@v2` plus `npm audit --audit-level=high`; new
   `.github/dependabot.yml` (cargo + npm + github-actions, weekly).
+  The job carries `checks: write` (audit-check posts a check run);
+  its `contents` stays read-only.
 - **F-C9** — CI top-level `permissions` scoped to `contents: read`;
   `contents: write` only on the `artifact` job (its tag-only release
   step). Artifact uploads use the artifacts API and need no write.

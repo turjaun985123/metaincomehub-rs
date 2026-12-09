@@ -83,6 +83,11 @@ jobs:
 
     advisories:
         name: Dependency advisories
+        # audit-check posts its result as a check run, which needs
+        # checks: write; contents stays read-only like every other job.
+        permissions:
+            contents: read
+            checks: write
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
