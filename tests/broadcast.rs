@@ -682,12 +682,13 @@ async fn overlapping_chunks_deliver_each_message_exactly_once(_app: Application)
     let second = second.expect("chunk two");
     assert_eq!(first.processed + second.processed, 10);
 
-    let sent = OVERLAP_SENT.lock().expect("lock");
-    let mine: Vec<i64> = sent
-        .iter()
-        .copied()
-        .filter(|id| (50_000..50_010).contains(id))
-        .collect();
+    let mine: Vec<i64> = {
+        let sent = OVERLAP_SENT.lock().expect("lock");
+        sent.iter()
+            .copied()
+            .filter(|id| (50_000..50_010).contains(id))
+            .collect()
+    };
     assert_eq!(mine.len(), 10, "each delivery sent exactly once: {mine:?}");
     let mut unique = mine.clone();
     unique.sort_unstable();
