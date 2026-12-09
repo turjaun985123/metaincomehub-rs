@@ -605,6 +605,27 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   (wrong code burns an attempt on page 1, password page requires
   confirmation state, expiry enforced at both steps, username/user
   ID trigger nothing).
+- **2026-12-09 — Submitter IP recorded on Instagram submissions**
+  (parity gap found by the original-code research,
+  `INSTAGRAM-RESEARCH.md` §3; user order: "jwgula missing oigula
+  add kore deo"). The source stores `request.META['REMOTE_ADDR']`
+  on every `Submission` (`instagram_work/views.py`); the port
+  created submissions with `ip_address: None` even though the
+  column exists (migration `000003`). `submit_store` now takes
+  `ValidRequest<SubmitInput>` (the framework's documented pattern
+  for handlers that need the request alongside validated input,
+  `docs/validation.md` — "reading the request with the input",
+  whose own example is an `ip_address` column) and stores
+  `request.ip().to_string()`. `Request::ip()` returns the
+  proxy-reported client address when proxies are trusted
+  (`TrustProxies` middleware) and the direct peer address
+  otherwise; this app configures no trusted proxies, so it records
+  the direct peer — the same value Django's `REMOTE_ADDR` carried
+  (e.g. `127.0.0.1` behind the local tunnel). No schema change;
+  parsing, dedup, payments and the Group-2 forward are untouched.
+  Test: `tests/instagram.rs` (`submit_dedups_and_links_payments`
+  posts with `.with_ip([203, 0, 113, 7])` and asserts the stored
+  `ip_address`; the default-IP resubmission asserts `127.0.0.1`).
 
 ## Upgrades
 
