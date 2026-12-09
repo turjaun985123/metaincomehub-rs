@@ -32,11 +32,17 @@ file ./metaincomehub-rs   # expect: ELF 64-bit LSB pie executable, x86-64
 ```
 
 ## Run it
-Requires PostgreSQL (see `.env.example`): set `DATABASE_URL`, `APP_KEY`, and the
+Requires a database (see `.env.example`): PostgreSQL for production, or
+SQLite for local hosting per the ruling above. Set `DATABASE_URL`, `APP_KEY`, and the
 Telegram secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
 `TELEGRAM_GROUP_CHAT_ID`) in a local `.env` — never commit it.
 ```sh
 cp .env.example .env   # then fill in real values locally
+# Production hardening (required before exposing the app): the shipped
+# example already defaults to these — confirm they survived your edits:
+#   APP_ENV=production
+#   APP_DEBUG=false
+#   APP_URL=https://<your-public-host>   # https, so session cookies are Secure
 ./metaincomehub-rs migrate --force   # if supported by this build; otherwise it migrates on boot per framework config
 ./metaincomehub-rs serve             # serves on APP_URL host/port
 ./metaincomehub-rs queue:work        # REQUIRED second process — see below

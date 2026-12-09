@@ -6,7 +6,7 @@ on:
     pull_request:
 
 permissions:
-    contents: write
+    contents: read
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
@@ -81,6 +81,25 @@ jobs:
             - name: Test (SQLite)
               run: cargo test
 
+    advisories:
+        name: Dependency advisories
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: RustSec advisory check
+              uses: rustsec/audit-check@v2
+              with:
+                  token: ${{ secrets.GITHUB_TOKEN }}
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: npm advisory check (fail on high)
+              run: npm audit --audit-level=high
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
@@ -107,6 +126,11 @@ jobs:
     artifact:
         name: Artifact (release binary + assets)
         needs: [rust, frontend]
+        # Only this job writes: its tag-only step creates/uploads GitHub
+        # Releases via `gh`. Artifact uploads use the artifacts API and
+        # need no contents permission.
+        permissions:
+            contents: write
         runs-on: ubuntu-latest
         env:
             CARGO_TERM_COLOR: always

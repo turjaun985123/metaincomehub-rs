@@ -12,6 +12,14 @@
 # Vite SSR bundle
 /bootstrap/ssr
 
-# Local environment
+# Local environment (only the shipped example is tracked)
 .env
+.env.*
+!.env.example
 /.cargo/config.local.toml
+
+# Local databases and logs (SQLite is the local-hosting ruling)
+*.sqlite
+*.sqlite3
+*.db
+*.log

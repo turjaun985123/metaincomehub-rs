@@ -12,7 +12,9 @@ name = "app"
 [dependencies]
 hex = "0.4"
 hmac = "0.12"
-laravel-rust = { version = "0.3", features = ["database-postgres", "database-sqlite", "redis", "sqs"] }
+# Only the database drivers are compiled in: every shipped default
+# (session/cache/queue) is database-backed and nothing selects redis/sqs.
+laravel-rust = { version = "0.3", features = ["database-postgres", "database-sqlite"] }
 sha2 = "0.10"
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }

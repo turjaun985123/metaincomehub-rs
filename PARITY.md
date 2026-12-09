@@ -926,3 +926,30 @@ survives.
   is transferable), and any other post-zip live-only features beyond the
   three evidenced ones (bot /admin + broadcast, coin photos) — none invented.
 - (c) Framework-blocked: none.
+
+## Audit fixes wave 3 (2026-12-10)
+
+CI / config / repo hygiene only — no app-code behaviour changes, except
+the Cargo feature trim noted below. Driven by the dependency +
+configuration audit (`audit-deps-config.md`, findings F-D1, F-D3, F-C1,
+F-C5, F-C9, F-H1):
+
+- **F-D1** — new `advisories` CI job: RustSec check via
+  `rustsec/audit-check@v2` plus `npm audit --audit-level=high`; new
+  `.github/dependabot.yml` (cargo + npm + github-actions, weekly).
+- **F-C9** — CI top-level `permissions` scoped to `contents: read`;
+  `contents: write` only on the `artifact` job (its tag-only release
+  step). Artifact uploads use the artifacts API and need no write.
+- **F-H1** — `.gitignore`: `.env.*` ignored with `!.env.example`
+  exception; `*.sqlite`, `*.sqlite3`, `*.db`, `*.log` ignored.
+- **F-C1/F-C5** — `.env.example` ships `APP_ENV=production` /
+  `APP_DEBUG=false` and pins `SESSION_SECURE_COOKIE=true`,
+  `SESSION_HTTP_ONLY=true`, `SESSION_SAME_SITE=lax` (env names verified
+  against laravel-rust-core 0.3.0 `src/config/session.rs`). HOSTING.md
+  gained an explicit production-hardening step and its stale
+  "Requires PostgreSQL" line now matches the SQLite local-hosting
+  ruling.
+- **F-D3** — `laravel-rust` features trimmed to `database-postgres` +
+  `database-sqlite`; `redis` and `sqs` (and the AWS SDK stack sqs
+  dragged in) dropped — all shipped defaults are database-backed and
+  nothing in `src/` selected them.
