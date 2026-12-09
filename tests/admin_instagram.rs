@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -75,6 +77,38 @@ async fn make_submission(session: &SubmissionSession, user: &User, username: &st
         .expect("line");
     }
     submission
+}
+
+fn app_with_telegram() -> Application {
+    app::testing::configure()
+        .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
+        .create()
+}
+
+/// Telegram sendMessage payloads captured by the fake transport, so
+/// the process-report tests can assert exactly what was "sent".
+static REPORT_MESSAGES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+
+macro_rules! fake_telegram_capture {
+    () => {
+        client::fake().with("api.telegram.org/*", |request: &client::Request| {
+            REPORT_MESSAGES
+                .lock()
+                .expect("capture lock")
+                .push(request.data().clone());
+            client::response().json(json!({ "ok": true, "result": { "message_id": 1 } }))
+        })
+    };
+}
+
+fn messages_to(chat_id: i64) -> Vec<serde_json::Value> {
+    REPORT_MESSAGES
+        .lock()
+        .expect("capture lock")
+        .iter()
+        .filter(|message| message["chat_id"].as_i64() == Some(chat_id))
+        .cloned()
+        .collect()
 }
 
 #[laravel::test]
@@ -241,6 +275,164 @@ async fn process_report_marks_ok_and_prices(app: Application) {
         .assert_ok();
     let reset = Submission::find(submission.id).await.expect("q").expect("submission");
     assert_eq!(reset.ok_count, 0);
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn process_report_sends_payment_dm_and_flashes_count(app: Application) {
+    let _http = fake_telegram_capture!();
+    let admin = make_user("dm-admin@telegram.local", true).await;
+    let user = make_user("dm-user@telegram.local", false).await;
+    create!(TelegramProfile {
+        user_id: user.id as i64,
+        telegram_id: 777101,
+        username: "worker",
+    })
+    .await
+    .expect("profile");
+    let session = make_session().await;
+    let global = create!(GlobalPaymentMethod {
+        name: "bKash",
+        description: "",
+        is_active: true,
+    })
+    .await
+    .expect("global");
+    let submission = make_submission(&session, &user, "@worker", &["alice", "bob", "carol"]).await;
+    create!(SubmissionPayment {
+        submission_id: submission.id,
+        payment_method_id: global.id,
+        payment_number: "01700000000",
+        is_global: true,
+    })
+    .await
+    .expect("payment");
+
+    let today = laravel::now().date();
+    let response = app
+        .post(format!("/admin/sessions/{}/report/", session.id))
+        .acting_as(&admin)
+        .attach(
+            "ok_file",
+            laravel::http::client::Attachment::from_data("alice\ncarol\n".as_bytes().to_vec(), "ok.txt")
+                .mime("text/plain"),
+        )
+        .form([("target_date", &today.to_string())])
+        .await;
+    response.assert_ok();
+    response.assert_download(&format!("Report Session_{today}_payment_report.xlsx"));
+
+    // The earner receives the source's payment-report DM, byte for
+    // byte: Markdown, web-page preview disabled, amounts at `:.2f`.
+    let sent = messages_to(777101);
+    assert_eq!(sent.len(), 1, "exactly one payment report DM: {sent:?}");
+    let message = &sent[0];
+    assert_eq!(message["parse_mode"], json!("Markdown"));
+    assert_eq!(message["disable_web_page_preview"], json!(true));
+    let expected = format!(
+        "📊 *Payment Report*\n━━━━━━━━━━━━━━━━━━━━\n📋 *Session:* Report Session\n📅 *Date:* {today}\n\n✅ *Approved IDs:* 2\n💵 *Rate:* ৳2.50 per ID\n💰 *Total Payment:* ৳5.00\n\n💳 *Payment Methods:*\n  bKash: `01700000000`\n━━━━━━━━━━━━━━━━━━━━\n_Thank you for your work! 🎉_"
+    );
+    assert_eq!(message["text"], json!(expected));
+
+    // The source flashes "Payment reports sent to N user(s) via
+    // Telegram." — it survives the download response and surfaces on
+    // the next admin page, like Django messages.
+    app.get("/admin/sessions/")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .flash("status", "Payment reports sent to 1 user(s) via Telegram.");
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn process_report_without_oks_sends_nothing_and_flashes_nothing(app: Application) {
+    let _http = fake_telegram_capture!();
+    let admin = make_user("nodm-admin@telegram.local", true).await;
+    let user = make_user("nodm-user@telegram.local", false).await;
+    create!(TelegramProfile {
+        user_id: user.id as i64,
+        telegram_id: 777102,
+        username: "worker2",
+    })
+    .await
+    .expect("profile");
+    let session = make_session().await;
+    make_submission(&session, &user, "@worker2", &["alice"]).await;
+
+    let today = laravel::now().date();
+    let response = app
+        .post(format!("/admin/sessions/{}/report/", session.id))
+        .acting_as(&admin)
+        .attach(
+            "ok_file",
+            laravel::http::client::Attachment::from_data("nobody\n".as_bytes().to_vec(), "ok.txt")
+                .mime("text/plain"),
+        )
+        .form([("target_date", &today.to_string())])
+        .await;
+    response.assert_ok();
+
+    // No earner has OKs: the source sends no DM and sets no flash.
+    assert!(messages_to(777102).is_empty());
+    app.get("/admin/sessions/")
+        .acting_as(&admin)
+        .with_cookies_from(&response)
+        .await
+        .assert_inertia()
+        .missing_flash("status");
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn process_report_dm_names_deactivated_payment_methods(app: Application) {
+    // The source builds the DM's payment lines from every payment,
+    // even when the method has since been deactivated (only the
+    // workbook's columns are limited to active methods).
+    let _http = fake_telegram_capture!();
+    let admin = make_user("oldm-admin@telegram.local", true).await;
+    let user = make_user("oldm-user@telegram.local", false).await;
+    create!(TelegramProfile {
+        user_id: user.id as i64,
+        telegram_id: 777103,
+        username: "worker3",
+    })
+    .await
+    .expect("profile");
+    let session = make_session().await;
+    let global = create!(GlobalPaymentMethod {
+        name: "Nagad",
+        description: "",
+        is_active: false,
+    })
+    .await
+    .expect("global");
+    let submission = make_submission(&session, &user, "@worker3", &["alice"]).await;
+    create!(SubmissionPayment {
+        submission_id: submission.id,
+        payment_method_id: global.id,
+        payment_number: "01800000000",
+        is_global: true,
+    })
+    .await
+    .expect("payment");
+
+    let today = laravel::now().date();
+    app.post(format!("/admin/sessions/{}/report/", session.id))
+        .acting_as(&admin)
+        .attach(
+            "ok_file",
+            laravel::http::client::Attachment::from_data("alice\n".as_bytes().to_vec(), "ok.txt").mime("text/plain"),
+        )
+        .form([("target_date", &today.to_string())])
+        .await
+        .assert_ok();
+
+    let sent = messages_to(777103);
+    assert_eq!(sent.len(), 1, "exactly one payment report DM: {sent:?}");
+    let text = sent[0]["text"].as_str().expect("DM text");
+    assert!(
+        text.contains("  Nagad: `01800000000`"),
+        "DM must name the deactivated method: {text}"
+    );
 }
 
 #[laravel::test]

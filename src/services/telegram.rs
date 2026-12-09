@@ -503,7 +503,12 @@ pub async fn send_user_payment_report(
     );
     let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
     match client::post(&url)
-        .json(serde_json::json!({ "chat_id": chat_id, "text": text, "parse_mode": "Markdown" }))
+        .json(serde_json::json!({
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": true,
+        }))
         .await
     {
         Ok(response) => response.successful(),

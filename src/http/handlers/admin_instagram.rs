@@ -750,12 +750,20 @@ pub async fn report_process(
         chat_id: Option<i64>,
     }
     let mut users: BTreeMap<String, UserAgg> = BTreeMap::new();
-    let globals = GlobalPaymentMethod::query()
-        .filter(GlobalPaymentMethod::is_active.eq(true))
+    // Workbook columns come from the ACTIVE methods, but payment method
+    // names are resolved against every method: the source builds its
+    // per-user payment map from all payments regardless of the method's
+    // active flag, so a since-deactivated method still appears by name
+    // in the user's Telegram report.
+    let all_methods = GlobalPaymentMethod::query()
         .order_by(GlobalPaymentMethod::name.asc())
         .get()
         .await?;
-    let method_names: Vec<String> = globals.iter().map(|g| g.name.clone()).collect();
+    let method_names: Vec<String> = all_methods
+        .iter()
+        .filter(|g| g.is_active)
+        .map(|g| g.name.clone())
+        .collect();
 
     for submission in &submissions {
         let entry = users.entry(submission.telegram_username.clone()).or_insert(UserAgg {
@@ -763,8 +771,9 @@ pub async fn report_process(
             ok_count: 0,
             chat_id: None,
         });
+        // The source's username -> chat map is overwritten per
+        // submission, so the last submission's profile wins.
         if let Some(uid) = submission.user_id
-            && entry.chat_id.is_none()
             && let Some(profile) = TelegramProfile::query()
                 .filter(TelegramProfile::user_id.eq(uid))
                 .first()
@@ -777,7 +786,7 @@ pub async fn report_process(
             .get()
             .await?;
         for payment in &payments {
-            let method_name = globals
+            let method_name = all_methods
                 .iter()
                 .find(|g| g.id == payment.payment_method_id)
                 .map(|g| g.name.clone())
@@ -820,30 +829,10 @@ pub async fn report_process(
         price
     };
 
-    // Payment-report workbook.
-    let header_format = rust_xlsxwriter::Format::new()
-        .set_bold()
-        .set_font_color("000000")
-        .set_background_color("1F4E79")
-        .set_align(rust_xlsxwriter::FormatAlign::Center);
-    let zebra = rust_xlsxwriter::Format::new().set_background_color("FFFFFF");
-    let mut workbook = rust_xlsxwriter::Workbook::new();
-    let sheet = workbook.add_worksheet();
-    sheet.set_name("Payment Report").expect("sheet name");
-    let mut headers = vec!["Telegram Username".to_string()];
-    headers.extend(method_names.iter().cloned());
-    headers.extend([
-        "Total OK".to_string(),
-        "Rate/OK".to_string(),
-        "Total Payment".to_string(),
-    ]);
-    for (ci, header) in headers.iter().enumerate() {
-        sheet
-            .write_string_with_format(0, ci as u16, header.clone(), &header_format)
-            .expect("header");
-    }
-    let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
-    for (row_num, (username, agg)) in (1_u32..).zip(users.iter()) {
+    // Payment-report workbook (users sorted by username, as the
+    // source's `sorted(user_map)`).
+    let mut report_rows: Vec<PaymentReportRow> = Vec::new();
+    for (username, agg) in &users {
         let rate = price_for(agg.ok_count);
         let total = rate.clone() * laravel::numeric::Decimal::from(agg.ok_count);
         // method name -> numbers (first-seen order)
@@ -857,35 +846,25 @@ pub async fn report_process(
                 by_method.push((method.clone(), vec![number.clone()]));
             }
         }
-        let mut values: Vec<String> = vec![username.clone()];
-        for name in &method_names {
-            let numbers = by_method
-                .iter()
-                .find(|(m, _)| m == name)
-                .map(|(_, nums)| nums.join(", "))
-                .unwrap_or_default();
-            values.push(numbers);
-        }
-        values.push(agg.ok_count.to_string());
-        values.push(rate.to_string());
-        values.push(total.to_string());
-        for (ci, value) in values.iter().enumerate() {
-            widths[ci] = widths[ci].max(value.len());
-            if row_num.is_multiple_of(2) {
-                sheet
-                    .write_string_with_format(row_num, ci as u16, value.clone(), &zebra)
-                    .expect("row");
-            } else {
-                sheet.write_string(row_num, ci as u16, value.clone()).expect("row");
-            }
-        }
+        let method_cells = method_names
+            .iter()
+            .map(|name| {
+                by_method
+                    .iter()
+                    .find(|(m, _)| m == name)
+                    .map(|(_, nums)| nums.join(", "))
+                    .unwrap_or_default()
+            })
+            .collect();
+        report_rows.push(PaymentReportRow {
+            username: username.clone(),
+            method_cells,
+            ok_count: agg.ok_count,
+            rate,
+            total,
+        });
     }
-    for (ci, width) in widths.iter().enumerate() {
-        sheet
-            .set_column_width(ci as u16, (*width + 4).min(35) as f64)
-            .expect("width");
-    }
-    let report_bytes = workbook.save_to_buffer().unwrap_or_default();
+    let report_bytes = payment_report_workbook(&method_names, &report_rows);
 
     // Telegram payment reports to earners.
     let bot_token = telegram_config.bot_token().to_string();
@@ -908,8 +887,9 @@ pub async fn report_process(
                     &session.title,
                     &target.to_string(),
                     agg.ok_count,
-                    &rate.to_string(),
-                    &total.to_string(),
+                    // The source formats both amounts with `:.2f`.
+                    &rate.round(2).to_string(),
+                    &total.round(2).to_string(),
                     &payments,
                 )
                 .await
@@ -919,9 +899,13 @@ pub async fn report_process(
             }
         }
         if sent > 0 {
-            // The source flashes this; the response is the file download,
-            // so the count is only observable in logs there too.
-            eprintln!("payment reports sent to {sent} user(s)");
+            // The source flashes this success message. Django messages
+            // survive the download response and surface on the next
+            // admin page; the Inertia flash handoff does the same.
+            inertia::flash(
+                "status",
+                format!("Payment reports sent to {sent} user(s) via Telegram."),
+            )?;
         }
     }
 
@@ -932,4 +916,139 @@ pub async fn report_process(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
         .with_header("content-disposition", format!("attachment; filename=\"{filename}\"")))
+}
+
+/// One user's row in the payment-report workbook.
+struct PaymentReportRow {
+    username: String,
+    /// One cell per active payment method (column order), numbers
+    /// joined with ", " as the source writes them.
+    method_cells: Vec<String>,
+    ok_count: i64,
+    rate: laravel::numeric::Decimal,
+    total: laravel::numeric::Decimal,
+}
+
+/// Python `str(float)` shape, for column-width maths only: integral
+/// floats keep a trailing `.0` (`5.0`), everything else uses the
+/// shortest round-trip form.
+fn py_float_str(value: f64) -> String {
+    let text = value.to_string();
+    if !value.is_finite() || text.contains(['.', 'e', 'E']) {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
+/// The source's payment-report workbook: sheet "Payment Report", bold
+/// black headers centred on fill 1F4E79, one column per active payment
+/// method, and Total OK / Rate/OK / Total Payment written as NUMERIC
+/// cells (the source writes int/float values, not text). The white
+/// fill lands on Excel rows 2, 4, 6, … (every even row, header
+/// excluded) exactly as the source's `row_num % 2 == 0` does. Column
+/// widths are the longest cell + 4, capped at 35.
+fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -> Vec<u8> {
+    let header_format = rust_xlsxwriter::Format::new()
+        .set_bold()
+        .set_font_color("000000")
+        .set_background_color("1F4E79")
+        .set_align(rust_xlsxwriter::FormatAlign::Center);
+    let zebra = rust_xlsxwriter::Format::new().set_background_color("FFFFFF");
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Payment Report").expect("sheet name");
+    let mut headers = vec!["Telegram Username".to_string()];
+    headers.extend(method_names.iter().cloned());
+    headers.extend([
+        "Total OK".to_string(),
+        "Rate/OK".to_string(),
+        "Total Payment".to_string(),
+    ]);
+    for (ci, header) in headers.iter().enumerate() {
+        sheet
+            .write_string_with_format(0, ci as u16, header.clone(), &header_format)
+            .expect("header");
+    }
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
+    for (index, row) in rows.iter().enumerate() {
+        // Sheet row 1 is the first data row (Excel row 2).
+        let sheet_row = (index + 1) as u32;
+        let filled = !sheet_row.is_multiple_of(2);
+        let mut cells: Vec<String> = vec![row.username.clone()];
+        cells.extend(row.method_cells.iter().cloned());
+        for (ci, value) in cells.iter().enumerate() {
+            widths[ci] = widths[ci].max(value.len());
+            if filled {
+                sheet
+                    .write_string_with_format(sheet_row, ci as u16, value.clone(), &zebra)
+                    .expect("row");
+            } else {
+                sheet.write_string(sheet_row, ci as u16, value.clone()).expect("row");
+            }
+        }
+        let numbers = [
+            (row.ok_count as f64, row.ok_count.to_string()),
+            (
+                row.rate.to_f64().unwrap_or_default(),
+                py_float_str(row.rate.to_f64().unwrap_or_default()),
+            ),
+            (
+                row.total.to_f64().unwrap_or_default(),
+                py_float_str(row.total.to_f64().unwrap_or_default()),
+            ),
+        ];
+        for (offset, (value, text)) in numbers.iter().enumerate() {
+            let ci = 1 + method_names.len() + offset;
+            widths[ci] = widths[ci].max(text.len());
+            if filled {
+                sheet
+                    .write_number_with_format(sheet_row, ci as u16, *value, &zebra)
+                    .expect("row");
+            } else {
+                sheet.write_number(sheet_row, ci as u16, *value).expect("row");
+            }
+        }
+    }
+    for (ci, width) in widths.iter().enumerate() {
+        sheet
+            .set_column_width(ci as u16, (*width + 4).min(35) as f64)
+            .expect("width");
+    }
+    workbook.save_to_buffer().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payment_report_workbook_writes_numeric_money_cells() {
+        // The source writes the Total OK / Rate/OK / Total Payment
+        // cells as numbers (int/float), not text.
+        let rows = vec![PaymentReportRow {
+            username: "@worker".to_string(),
+            method_cells: vec!["01700000000".to_string()],
+            ok_count: 2,
+            rate: "2.50".parse().expect("decimal"),
+            total: "5.00".parse().expect("decimal"),
+        }];
+        let bytes = payment_report_workbook(&["bKash".to_string()], &rows);
+        let mut workbook =
+            calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).expect("workbook");
+        let range = workbook.worksheet_range("Payment Report").expect("sheet");
+        let rows: Vec<_> = range.rows().collect();
+        assert_eq!(
+            rows[0][0],
+            calamine::Data::String("Telegram Username".to_string())
+        );
+        assert_eq!(rows[1][0], calamine::Data::String("@worker".to_string()));
+        assert_eq!(
+            rows[1][1],
+            calamine::Data::String("01700000000".to_string())
+        );
+        assert_eq!(rows[1][2], calamine::Data::Float(2.0));
+        assert_eq!(rows[1][3], calamine::Data::Float(2.5));
+        assert_eq!(rows[1][4], calamine::Data::Float(5.0));
+    }
 }

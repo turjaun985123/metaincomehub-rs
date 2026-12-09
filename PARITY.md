@@ -656,6 +656,66 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   Test: `tests/instagram.rs` (`submit_dedups_and_links_payments`
   posts with `.with_ip([203, 0, 113, 7])` and asserts the stored
   `ip_address`; the default-IP resubmission asserts `127.0.0.1`).
+- **2026-12-09 — Process-report SEND path restored to same-to-same**
+  (user report: the report send system "ager moto nai" — forensic
+  comparison of `process_report_view` + `send_user_payment_report`
+  against `admin_instagram::report_process` +
+  `telegram::send_user_payment_report`). Five genuine divergences
+  found and fixed:
+  1. **Admin success flash was missing.** The source flashes
+     `Payment reports sent to {N} user(s) via Telegram.` whenever
+     N > 0; Django messages survive the workbook-download response
+     and surface on the next admin page. The port only wrote the
+     count to stderr. Now `inertia::flash("status", …)` with the
+     exact source wording (the Inertia handoff persists through the
+     download response the same way); no flash when N = 0, as in
+     the source.
+  2. **DM amounts lost their `:.2f` format.** The source renders
+     `৳{rate:.2f}` / `৳{total:.2f}`; the port passed the raw
+     Decimal string (e.g. `2.5`, or `2.500000` for a 6dp tier). The
+     DM now receives both amounts rounded to 2 places, matching the
+     source's visible format.
+  3. **Workbook money cells were text.** The source writes Total
+     OK as an int cell and Rate/OK / Total Payment as float cells;
+     the port wrote every cell as a string, so the columns could
+     not be summed in Excel. The builder (extracted as
+     `payment_report_workbook`) now writes those three columns with
+     `write_number`. The white zebra fill also sat one row off
+     (port: Excel rows 3, 5, …; source: rows 2, 4, 6, …) — now on
+     the source's rows.
+  4. **Deactivated payment methods vanished from DMs.** The source
+     builds each user's payment map from all payments regardless of
+     the method's `is_active`; the port resolved method names only
+     among active methods, so a deactivated method printed as an
+     empty name in the DM. Names are now resolved against all
+     methods (workbook columns still come from the active set, as
+     in the source).
+  5. **DM payload dropped `disable_web_page_preview`.** The source
+     sends it `true`; the port omitted it. Restored. Also aligned:
+     the username → chat-id map now lets the last submission's
+     profile win, as the source's overwriting dict does (the port
+     kept the first).
+  Verified already-identical, no change: OK-list parsing (.txt
+  lines / .xlsx every cell, lowercased), the two error flashes
+  ("Please upload a file." / "Only .txt or .xlsx files are
+  accepted."), bad-date fallback to the session target date,
+  reset-then-re-mark order, per-username aggregation, the pricing
+  rule (incl. the ignored `max_count`), workbook headers/filename/
+  column widths, DM text/template/recipient rule (linked profile +
+  OK > 0), DM failures silently reducing the sent count, and no
+  `ProcessedReport` row being created. One difference kept on
+  purpose: a corrupt `.xlsx` OK list makes the source raise an
+  unhandled 500; the port flashes "Could not read the Excel file."
+  and redirects back — a graceful error instead of a crash, in line
+  with the port's submit-flow handling.
+  Tests: `tests/admin_instagram.rs` —
+  `process_report_sends_payment_dm_and_flashes_count` (exact DM
+  payload incl. text via the stubbed transport, download filename,
+  flash on the next page),
+  `process_report_without_oks_sends_nothing_and_flashes_nothing`,
+  `process_report_dm_names_deactivated_payment_methods`; unit test
+  in `admin_instagram.rs` asserts the workbook's money cells are
+  numeric.
 
 ## Upgrades
 
