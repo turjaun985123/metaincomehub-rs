@@ -117,11 +117,7 @@ export default function AdminLayout({ current, children }: { current: string; ch
             {/* More sheet (sections that don't fit the tab bar) */}
             {moreOpen && (
                 <>
-                    <div
-                        className="admin-sheet-overlay"
-                        onClick={() => setMoreOpen(false)}
-                        aria-hidden="true"
-                    />
+                    <div className="admin-sheet-overlay" onClick={() => setMoreOpen(false)} aria-hidden="true" />
                     <div className="admin-sheet" role="dialog" aria-label="More sections">
                         <div className="admin-sheet-handle" aria-hidden="true" />
                         {MORE_LINKS.map((item) => (

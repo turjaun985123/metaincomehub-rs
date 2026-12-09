@@ -319,10 +319,10 @@ pub async fn process_chunk(bot_token: &str, broadcast_id: i64, chunk_size: i64) 
             .filter(BroadcastDelivery::status.eq(status.to_string()))
             .count()
     };
-    let sent_count = count_by_status(BroadcastDelivery::STATUS_SENT).await?;
-    let blocked_count = count_by_status(BroadcastDelivery::STATUS_BLOCKED).await?;
-    let failed_count = count_by_status(BroadcastDelivery::STATUS_FAILED).await?;
-    let remaining_count = count_by_status(BroadcastDelivery::STATUS_QUEUED).await?;
+    let sent_count = count_by_status(BroadcastDelivery::STATUS_SENT).await? as i64;
+    let blocked_count = count_by_status(BroadcastDelivery::STATUS_BLOCKED).await? as i64;
+    let failed_count = count_by_status(BroadcastDelivery::STATUS_FAILED).await? as i64;
+    let remaining_count = count_by_status(BroadcastDelivery::STATUS_QUEUED).await? as i64;
     update!(broadcast {
         sent_count: sent_count,
         blocked_count: blocked_count,
