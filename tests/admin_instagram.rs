@@ -532,7 +532,11 @@ fn crc32(data: &[u8]) -> u32 {
     for byte in data {
         crc ^= u32::from(*byte);
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -688,7 +692,10 @@ async fn malformed_session_json_payloads_keep_existing_children(app: Application
     let edit = format!("/admin/sessions/{}/edit/", session.id);
 
     for (columns_json, tiers_json) in [
-        ("not-json", r#"[{"min_count":1,"max_count":null,"price_per_ok":"2.50"}]"#),
+        (
+            "not-json",
+            r#"[{"min_count":1,"max_count":null,"price_per_ok":"2.50"}]"#,
+        ),
         (
             r#"[{"column_type":"username","label":"Username","column_index":0,"is_required":true,"order":0}]"#,
             "{broken",
@@ -708,7 +715,11 @@ async fn malformed_session_json_payloads_keep_existing_children(app: Application
             .await
             .assert_redirect_to(&edit);
         assert_eq!(SessionColumn::query().count().await.expect("count"), 1, "columns wiped");
-        assert_eq!(SessionPricingTier::query().count().await.expect("count"), 1, "tiers wiped");
+        assert_eq!(
+            SessionPricingTier::query().count().await.expect("count"),
+            1,
+            "tiers wiped"
+        );
     }
 }
 

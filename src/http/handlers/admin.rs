@@ -399,7 +399,12 @@ struct AdminOrderView {
 }
 
 async fn order_view(order: &crate::models::Order) -> AdminOrderView {
-    let coins = Coin::find(order.coin_id).await.ok().flatten().into_iter().collect::<Vec<_>>();
+    let coins = Coin::find(order.coin_id)
+        .await
+        .ok()
+        .flatten()
+        .into_iter()
+        .collect::<Vec<_>>();
     let profiles = match order.user_id {
         Some(uid) => TelegramProfile::query()
             .filter(TelegramProfile::user_id.eq(uid))
@@ -414,11 +419,7 @@ async fn order_view(order: &crate::models::Order) -> AdminOrderView {
 /// `order_view` against batch-loaded coins/profiles (audit P-H1): the
 /// Orders changelist loads the page slice's relations in two queries
 /// instead of two queries per rendered row.
-fn order_view_loaded(
-    order: &crate::models::Order,
-    coins: &[Coin],
-    profiles: &[TelegramProfile],
-) -> AdminOrderView {
+fn order_view_loaded(order: &crate::models::Order, coins: &[Coin], profiles: &[TelegramProfile]) -> AdminOrderView {
     let coin = coins.iter().find(|c| c.id == order.coin_id);
     let username = match order.user_id {
         Some(uid) => profiles

@@ -632,7 +632,10 @@ async fn double_send_request_leaves_the_broadcast_untouched(app: Application) {
         .assert_redirect();
     let after_first = Broadcast::find(created.id).await.expect("query").expect("broadcast");
     assert_eq!(after_first.status, Broadcast::STATUS_COMPLETED);
-    assert_eq!(after_first.sent_count + after_first.failed_count + after_first.blocked_count, 1);
+    assert_eq!(
+        after_first.sent_count + after_first.failed_count + after_first.blocked_count,
+        1
+    );
 
     // The second send POST is a no-op: no new dispatch, no counter or
     // status change, still exactly one delivery row.
@@ -646,10 +649,7 @@ async fn double_send_request_leaves_the_broadcast_untouched(app: Application) {
         after_second.sent_count + after_second.failed_count + after_second.blocked_count,
         1
     );
-    assert_eq!(
-        BroadcastDelivery::query().count().await.expect("count"),
-        1
-    );
+    assert_eq!(BroadcastDelivery::query().count().await.expect("count"), 1);
 }
 
 /// Chat ids captured by the overlap test's Telegram fake.
@@ -683,7 +683,11 @@ async fn overlapping_chunks_deliver_each_message_exactly_once(_app: Application)
     assert_eq!(first.processed + second.processed, 10);
 
     let sent = OVERLAP_SENT.lock().expect("lock");
-    let mine: Vec<i64> = sent.iter().copied().filter(|id| (50_000..50_010).contains(id)).collect();
+    let mine: Vec<i64> = sent
+        .iter()
+        .copied()
+        .filter(|id| (50_000..50_010).contains(id))
+        .collect();
     assert_eq!(mine.len(), 10, "each delivery sent exactly once: {mine:?}");
     let mut unique = mine.clone();
     unique.sort_unstable();
@@ -708,9 +712,15 @@ async fn stale_sending_claim_is_reclaimed_and_sent(_app: Application) {
     make_profile(&user, 222, false, false).await;
     let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
 
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "crash recovery", Broadcast::STATUS_QUEUED, None)
-        .await
-        .expect("broadcast");
+    let created = broadcast::create_broadcast(
+        Some(user.id as i64),
+        0,
+        "crash recovery",
+        Broadcast::STATUS_QUEUED,
+        None,
+    )
+    .await
+    .expect("broadcast");
     // Simulate a crashed chunk: it claimed the first delivery over
     // ten minutes ago and never wrote an outcome.
     let first = BroadcastDelivery::query()
@@ -771,7 +781,10 @@ async fn fresh_sending_claim_is_not_stolen(_app: Application) {
     assert_eq!(result.processed, 1);
     assert!(result.remaining, "a live claim keeps the broadcast unfinished");
     http.assert_sent_count(1);
-    let claimed = BroadcastDelivery::find(first.id).await.expect("query").expect("delivery");
+    let claimed = BroadcastDelivery::find(first.id)
+        .await
+        .expect("query")
+        .expect("delivery");
     assert_eq!(claimed.status, "sending");
     let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
     assert_eq!(after.status, Broadcast::STATUS_SENDING);

@@ -754,7 +754,11 @@ async fn malformed_coin_json_payloads_keep_existing_children(app: Application) {
             ])
             .await
             .assert_redirect_to(&edit);
-        assert_eq!(PriceTier::query().count().await.expect("count"), 1, "tiers wiped by {tiers_json}");
+        assert_eq!(
+            PriceTier::query().count().await.expect("count"),
+            1,
+            "tiers wiped by {tiers_json}"
+        );
         assert_eq!(
             app::models::ReceiverAccount::query().count().await.expect("count"),
             1,

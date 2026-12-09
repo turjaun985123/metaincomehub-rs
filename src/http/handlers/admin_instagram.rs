@@ -1039,7 +1039,9 @@ fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -
                     .write_string_with_format(sheet_row, ci as u16, value.clone(), &zebra)
                     .map_err(xlsx_err)?;
             } else {
-                sheet.write_string(sheet_row, ci as u16, value.clone()).map_err(xlsx_err)?;
+                sheet
+                    .write_string(sheet_row, ci as u16, value.clone())
+                    .map_err(xlsx_err)?;
             }
         }
         let numbers = [
