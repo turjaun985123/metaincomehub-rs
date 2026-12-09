@@ -2,12 +2,13 @@
 //! the sender's TelegramProfile so bot starters join the broadcast
 //! audience. The source only sent the welcome message on `/start`.
 
+use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use app::models::{TelegramProfile, User};
-use app::services::broadcast;
+use app::models::{BotStartMessage, TelegramProfile, User};
+use app::services::{broadcast, telegram};
 
 fn start_update(telegram_id: i64, username: &str, first_name: &str) -> serde_json::Value {
     json!({
@@ -177,4 +178,105 @@ async fn group_start_does_not_register(app: Application) {
     update["message"]["chat"] = json!({ "id": -100123, "type": "group" });
     app.post("/coins/telegram/webhook/").json(update).await.assert_ok();
     assert_eq!(profile_count().await, 0);
+}
+
+// ── Full Telegram styles in the bot start message (user order 2026-12-09:
+// "Bot message-eo puro style diye dao"). The configurable message now goes
+// through the same telegram_format converter as broadcasts instead of the
+// source's *bold*-only `_escape_mdv2`, with the same plain-text fallback. ──
+
+/// Request payloads captured by the start-message tests' Telegram fake.
+static START_SENT: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
+
+async fn seed_start_message(text: &str) {
+    create!(BotStartMessage {
+        message_text: text.to_string(),
+        button_text: "Open MetaIncomeHub".to_string(),
+    })
+    .await
+    .expect("start message");
+}
+
+fn start_payloads(chat_id: i64) -> Vec<serde_json::Value> {
+    START_SENT
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|p| p["chat_id"] == json!(chat_id))
+        .cloned()
+        .collect()
+}
+
+#[laravel::test]
+async fn start_message_sends_full_telegram_styles(_app: Application) {
+    seed_start_message("**Welcome** _friend_ __vip__ ~~old~~ ||secret|| `code` [Join](https://t.me/example) v1.0!").await;
+
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        START_SENT.lock().expect("lock").push(request.data().clone());
+        client::response().json(json!({ "ok": true, "result": {} }))
+    });
+
+    telegram::send_start_message("123456:fake-token", 777001).await.expect("start send");
+
+    let mine = start_payloads(777001);
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["parse_mode"], json!("MarkdownV2"));
+    assert_eq!(
+        mine[0]["text"],
+        json!("*Welcome* _friend_ __vip__ ~old~ ||secret|| `code` [Join](https://t.me/example) v1\\.0\\!")
+    );
+    // The Mini App button rides along unchanged.
+    assert_eq!(
+        mine[0]["reply_markup"]["inline_keyboard"][0][0]["text"],
+        json!("Open MetaIncomeHub")
+    );
+}
+
+#[laravel::test]
+async fn start_message_parse_error_falls_back_to_plain_text(_app: Application) {
+    seed_start_message("**Welcome** everyone").await;
+
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        let data = request.data().clone();
+        START_SENT.lock().expect("lock").push(data.clone());
+        if data.get("parse_mode").is_some() {
+            client::response().status(400).json(json!({
+                "ok": false, "error_code": 400,
+                "description": "Bad Request: can't parse entities: Unsupported start tag",
+            }))
+        } else {
+            client::response().json(json!({ "ok": true, "result": {} }))
+        }
+    });
+
+    telegram::send_start_message("123456:fake-token", 777002).await.expect("start send");
+
+    let mine = start_payloads(777002);
+    assert_eq!(mine.len(), 2, "formatted attempt + plain fallback");
+    assert_eq!(mine[0]["parse_mode"], json!("MarkdownV2"));
+    assert!(mine[1].get("parse_mode").is_none());
+    assert_eq!(mine[1]["text"], json!("**Welcome** everyone"));
+    assert_eq!(
+        mine[1]["reply_markup"]["inline_keyboard"][0][0]["text"],
+        json!("Open MetaIncomeHub")
+    );
+}
+
+#[laravel::test]
+async fn start_message_with_malformed_styles_still_delivers(_app: Application) {
+    seed_start_message("**oops unclosed and 100% sure!").await;
+
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        START_SENT.lock().expect("lock").push(request.data().clone());
+        client::response().json(json!({ "ok": true, "result": {} }))
+    });
+
+    telegram::send_start_message("123456:fake-token", 777003).await.expect("start send");
+
+    // The unclosed marker degrades to escaped plain text inside the
+    // MarkdownV2 payload — one send, no rejection, no fallback needed.
+    let mine = start_payloads(777003);
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["parse_mode"], json!("MarkdownV2"));
+    assert_eq!(mine[0]["text"], json!("\\*\\*oops unclosed and 100% sure\\!"));
 }

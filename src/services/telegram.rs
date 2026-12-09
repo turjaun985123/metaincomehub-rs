@@ -245,6 +245,33 @@ pub async fn bot_api(
     Ok(None)
 }
 
+/// Like [`bot_api`], but returns the full response body so the caller
+/// can react to a specific Telegram error (`bot_api` collapses every
+/// API error to `None`). Failures are logged exactly as in `bot_api`.
+/// An empty token yields `Null` without any call.
+pub async fn bot_api_response(
+    bot_token: &str,
+    method: &str,
+    payload: serde_json::Value,
+) -> laravel::Result<serde_json::Value> {
+    if bot_token.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    let url = format!("https://api.telegram.org/bot{bot_token}/{method}");
+    let response = client::post(&url).json(payload).await?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().unwrap_or(serde_json::Value::Null);
+    if body["ok"].as_bool() != Some(true) {
+        tracing::error!(
+            method,
+            status = status.as_u16(),
+            error = %body,
+            "telegram bot api call failed"
+        );
+    }
+    Ok(body)
+}
+
 pub async fn send_message(
     bot_token: &str,
     chat_id: serde_json::Value,
@@ -264,9 +291,17 @@ pub async fn send_message(
 
 /// Source `send_start_message`: the singleton BotStartMessage with the
 /// Mini App button; falls back to model defaults when no row exists yet.
-/// The source sends it as MarkdownV2 with `_escape_mdv2` applied (which
-/// preserves intentional `*bold*` and ```code``` spans). The source
-/// hard-codes the WebApp URL; we use the configured `APP_URL` instead.
+/// The source hard-codes the WebApp URL; we use the configured
+/// `APP_URL` instead.
+///
+/// Formatting (user order 2026-12-09 — "Bot message-eo puro style diye
+/// dao"): the source escaped the text with `_escape_mdv2`, which let
+/// only `*bold*` and code blocks through. The configured message now
+/// goes through the SAME full converter as broadcasts
+/// (`services::telegram_format`: `**bold**`, `_italic_`, `__underline__`,
+/// `~~strike~~`, `||spoiler||`, `` `code` ``, links), and — exactly as
+/// broadcasts do — if Telegram still rejects the entities, the message
+/// is resent as PLAIN text so formatting never costs the /start reply.
 pub async fn send_start_message(bot_token: &str, chat_id: i64) -> laravel::Result<()> {
     let stored = BotStartMessage::query().first().await?;
     let (text, button) = match &stored {
@@ -280,13 +315,35 @@ pub async fn send_start_message(bot_token: &str, chat_id: i64) -> laravel::Resul
     let markup = serde_json::json!({
         "inline_keyboard": [[{ "text": button, "web_app": { "url": app_url } }]]
     });
-    let payload = serde_json::json!({
-        "chat_id": chat_id,
-        "text": escape_mdv2_preserve(&text),
-        "parse_mode": "MarkdownV2",
-        "reply_markup": markup,
-    });
-    let _ = bot_api(bot_token, "sendMessage", payload).await?;
+    let formatted = crate::services::telegram_format::to_markdown_v2(&text);
+    let body = bot_api_response(
+        bot_token,
+        "sendMessage",
+        serde_json::json!({
+            "chat_id": chat_id,
+            "text": formatted,
+            "parse_mode": "MarkdownV2",
+            "reply_markup": markup,
+        }),
+    )
+    .await?;
+    let description = body["description"].as_str().unwrap_or_default();
+    if body["ok"].as_bool() != Some(true) && description.contains("can't parse entities") {
+        tracing::warn!(
+            chat_id,
+            "telegram rejected the start message formatting; resending as plain text"
+        );
+        let _ = bot_api(
+            bot_token,
+            "sendMessage",
+            serde_json::json!({
+                "chat_id": chat_id,
+                "text": text,
+                "reply_markup": markup,
+            }),
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -547,73 +604,6 @@ pub fn escape_md_v1(text: &str) -> String {
             out.push('\\');
         }
         out.push(c);
-    }
-    out
-}
-
-const MDV2_RESERVED: &str = "_*[]()~`>#+-=|{}.!";
-
-fn escape_mdv2_plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if MDV2_RESERVED.contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// Source `_escape_mdv2`: escape MarkdownV2 reserved chars while preserving
-/// intentional ```code blocks``` and *bold spans*.
-pub fn escape_mdv2_preserve(text: &str) -> String {
-    // Protect code blocks.
-    let mut segments: Vec<(bool, String)> = Vec::new(); // (is_code, text)
-    let mut rest = text;
-    while let Some(start) = rest.find("```") {
-        if start > 0 {
-            segments.push((false, rest[..start].to_string()));
-        }
-        let after = &rest[start + 3..];
-        match after.find("```") {
-            Some(end) => {
-                segments.push((true, rest[start..start + 3 + end + 3].to_string()));
-                rest = &rest[start + 3 + end + 3..];
-            }
-            None => {
-                segments.push((false, rest[start..].to_string()));
-                rest = "";
-            }
-        }
-    }
-    if !rest.is_empty() {
-        segments.push((false, rest.to_string()));
-    }
-
-    let mut out = String::with_capacity(text.len());
-    for (is_code, segment) in segments {
-        if is_code {
-            out.push_str(&segment);
-            continue;
-        }
-        // Protect bold spans (*...*) inside the plain segment.
-        let mut plain = segment.as_str();
-        loop {
-            let Some(open) = plain.find('*') else {
-                out.push_str(&escape_mdv2_plain(plain));
-                break;
-            };
-            let after = &plain[open + 1..];
-            let Some(close) = after.find('*').filter(|c| *c > 0) else {
-                out.push_str(&escape_mdv2_plain(plain));
-                break;
-            };
-            out.push_str(&escape_mdv2_plain(&plain[..open]));
-            out.push('*');
-            out.push_str(&escape_mdv2_plain(&after[..close]));
-            out.push('*');
-            plain = &after[close + 1..];
-        }
     }
     out
 }
@@ -1033,14 +1023,6 @@ mod tests {
     #[test]
     fn escapes_markdown_v1_subset() {
         assert_eq!(escape_md_v1("a_b*c[d`e.f!"), "a\\_b\\*c\\[d\\`e.f!");
-    }
-
-    #[test]
-    fn mdv2_preserve_keeps_bold_and_code() {
-        assert_eq!(
-            escape_mdv2_preserve("Hi *bold_name*! ```x_y``` 2.5"),
-            "Hi *bold\\_name*\\! ```x_y``` 2\\.5"
-        );
     }
 
     #[test]

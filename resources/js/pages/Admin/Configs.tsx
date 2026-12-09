@@ -2,6 +2,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AdminLayout from '../../components/AdminLayout';
+import { formatPreviewHtml } from '../../components/telegramPreview';
 
 interface Row {
     id: number;
@@ -153,9 +154,34 @@ export default function AdminConfigs(props: Props) {
                             onChange={(e) => setStartText(e.target.value)}
                             rows={4}
                             className="adm-textarea"
-                            style={{ marginBottom: '0.75rem' }}
                         />
-                        <div className="flex gap-2">
+                        <p className="adm-muted mt-1 text-xs">
+                            Telegram styles: **bold**, _italic_, __underline__, ~~strike~~, ||spoiler||, `code`, and
+                            [text](https://link) — the preview below shows how they will render.
+                        </p>
+                        {startText.trim() && (
+                            <div
+                                className="mt-3 rounded-[10px] px-4 py-3 text-sm"
+                                style={{
+                                    background: 'rgba(0,230,138,0.05)',
+                                    border: '1px dashed rgba(0,230,138,0.35)',
+                                    marginBottom: '0.75rem',
+                                }}
+                            >
+                                <div
+                                    className="mb-1 text-xs font-semibold tracking-wide"
+                                    style={{ color: 'var(--muted)' }}
+                                >
+                                    PREVIEW
+                                </div>
+                                <div
+                                    className="tg-text"
+                                    style={{ whiteSpace: 'pre-wrap' }}
+                                    dangerouslySetInnerHTML={{ __html: formatPreviewHtml(startText) }}
+                                />
+                            </div>
+                        )}
+                        <div className="flex gap-2" style={{ marginTop: '0.75rem' }}>
                             <input
                                 value={startButton}
                                 onChange={(e) => setStartButton(e.target.value)}

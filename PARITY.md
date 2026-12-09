@@ -281,6 +281,22 @@ live-only features surface, they get added to this list the same way.
     user's sample message end-to-end) + `tests/broadcast.rs`
     (MarkdownV2 payload asserted, parse-error → plain fallback
     delivered, detail props carry rendered HTML).
+  - **Bot start message styles (user order 2026-12-09 — "Bot
+    message-eo puro style diye dao")**: deliberate deviation from the
+    source, whose `_escape_mdv2` let only `*bold*` and code blocks
+    render in the /start welcome message. The configurable
+    BotStartMessage now goes through the same `telegram_format`
+    converter as broadcasts (full style set, safe MarkdownV2), with
+    the same plain-text resend if Telegram rejects the entities, so
+    formatting never costs the /start reply; the WebApp button markup
+    is unchanged. The Bot & Messages editor shows the same styles
+    hint and live preview as the broadcast composer (one shared TS
+    mirror of the converter). System templates are NOT touched: the
+    bot /admin login instructions, order group notifications and the
+    process-report DM keep their source formats. Tests:
+    `tests/webhook_start.rs` (full-style payload asserted via the
+    stubbed transport, parse-error → plain fallback, malformed style
+    still delivers).
 - [x] **Coin photos**: each coin card on the live site shows a distinct
   custom photo (Coinsta Coin logo, Top/Nitro follower images) in the
   card's icon slot, above the "Submit to Admin →" button; the zip has no
