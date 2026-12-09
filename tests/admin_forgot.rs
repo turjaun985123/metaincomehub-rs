@@ -468,3 +468,29 @@ async fn recovery_id_is_saved_from_the_security_page(app: Application) {
         .await
         .assert_forbidden();
 }
+
+#[laravel::test(app = app_with_telegram)]
+async fn undelivered_code_burns_no_cooldown_and_leaves_no_row(app: Application) {
+    // B-M3: Telegram rejects the send (bot blocked / not a member) —
+    // the reset row must be removed, so neither the 1-minute cooldown
+    // nor the hourly cap counts the phantom send, and an immediate
+    // retry is attempted again.
+    let http = client::fake().with(
+        "api.telegram.org/*",
+        client::response().status(403).json(json!({
+            "ok": false, "error_code": 403,
+            "description": "Forbidden: bot was blocked by the user",
+        })),
+    );
+    make_user("boss", "boss-fail@telegram.local", "old-password-1", true, Some(555090)).await;
+
+    request_code(&app, "555090").await;
+    assert_eq!(AdminPasswordReset::query().count().await.expect("count"), 0);
+    http.assert_sent_count(1);
+
+    // Immediate retry: not swallowed by a cooldown — a second send is
+    // attempted, and still no row remains.
+    request_code(&app, "555090").await;
+    assert_eq!(AdminPasswordReset::query().count().await.expect("count"), 0);
+    http.assert_sent_count(2);
+}

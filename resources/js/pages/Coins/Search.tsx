@@ -12,7 +12,7 @@ interface MaskedPayment {
 interface OrderView {
     order_id: string;
     coin_name: string;
-    coin_amount: number;
+    coin_amount: string;
     total_amount: string;
     status: string;
     status_display?: string;

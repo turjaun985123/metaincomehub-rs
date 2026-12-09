@@ -318,3 +318,332 @@ async fn order_screenshot_group_success_saves_file_id(app: Application) {
     assert_eq!(order.screenshot_telegram_file_id, "ORDER_SHOT_ID");
     assert!(order.group_send_error.is_none());
 }
+
+// ── Audit fix wave 1 (2026-12-10) ────────────────────────────────────
+
+fn dec(s: &str) -> laravel::numeric::Decimal {
+    s.parse::<laravel::numeric::Decimal>().expect("decimal")
+}
+
+async fn submit_order_form(
+    app: &Application,
+    user: &User,
+    coin_id: i64,
+    amount_k: &str,
+    total: &str,
+) -> laravel::testing::TestResponse {
+    app.post(format!("/coins/{coin_id}/order/submit/"))
+        .acting_as(user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .form([
+            ("telegram_username", "@buyer"),
+            ("coin_amount", amount_k),
+            ("total_amount", total),
+        ])
+        .await
+}
+
+#[laravel::test]
+async fn submit_amount_2675k_is_stored_and_priced_exactly(app: Application) {
+    // B-H1: 2.675K through f64 stored 2674 raw. Exact Decimal:
+    // 2.675 × 1000 = 2675 raw, priced 2.675 × ৳50 = ৳133.75.
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+
+    submit_order_form(&app, &user, coin.id, "2.675", "133.75")
+        .await
+        .assert_redirect();
+
+    let order = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(order.coin_amount, dec("2675"));
+    assert_eq!(order.total_amount, dec("133.75"));
+}
+
+#[laravel::test]
+async fn submit_at_exact_fractional_tier_start_succeeds(app: Application) {
+    // B-H1: a tier starting at 1.000001K (1000.001 raw) at ৳10 per K.
+    // Buying exactly the start: raw 1000.001, total 1.000001 × 10 =
+    // ৳10.00001 — previously degraded to 1000 raw and rejected as
+    // outside the allowed range.
+    let user = make_user(&app).await;
+    let coin = create!(Coin {
+        name: "PreciseCoin",
+        description: "6dp coin",
+        is_active: true,
+        order: 2,
+    })
+    .await
+    .expect("coin");
+    create!(PriceTier {
+        coin_id: coin.id,
+        min_amount: dec("1000.001"),
+        max_amount: dec("2123.456"),
+        price_per_k: dec("10"),
+    })
+    .await
+    .expect("tier");
+
+    submit_order_form(&app, &user, coin.id, "1.000001", "10.00001")
+        .await
+        .assert_redirect();
+
+    let order = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(order.coin_amount, dec("1000.001"));
+    assert_eq!(order.total_amount, dec("10.00001"));
+}
+
+fn app_with_token_no_secret() -> Application {
+    app::testing::configure()
+        .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
+        .create()
+}
+
+#[laravel::test(app = app_with_token_no_secret)]
+async fn webhook_fails_closed_when_secret_unset_but_bot_configured(app: Application) {
+    // S-F1: with a bot token configured but TELEGRAM_WEBHOOK_SECRET
+    // unset, forged updates are rejected and create nothing.
+    app.post("/coins/telegram/webhook/")
+        .json(json!({ "message": { "text": "/start", "chat": { "id": 42, "type": "private" }, "from": { "id": 42 } } }))
+        .await
+        .assert_status(403)
+        .assert_json(json!({ "ok": false }));
+    assert_eq!(TelegramProfile::query().count().await.expect("count"), 0);
+
+    app.post("/coins/telegram/webhook/")
+        .json(json!({
+            "callback_query": {
+                "id": "cb-forged",
+                "data": "approve:MIH-ANYTHING",
+                "from": { "id": 42 },
+                "message": { "chat": { "id": 42 }, "message_id": 7 },
+            },
+        }))
+        .await
+        .assert_status(403);
+    assert_eq!(Order::query().count().await.expect("count"), 0);
+}
+
+fn app_with_webhook_secret() -> Application {
+    app::testing::configure()
+        .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
+        .with_env("TELEGRAM_WEBHOOK_SECRET", "test-secret")
+        .with_env("TELEGRAM_GROUP_CHAT_ID", "-1001234567890")
+        .create()
+}
+
+/// Telegram calls captured by the callback tests' fake, as
+/// (method-url, payload) pairs.
+static CALLBACK_SENT: std::sync::Mutex<Vec<(String, serde_json::Value)>> = std::sync::Mutex::new(Vec::new());
+
+fn callback_calls(method: &str) -> usize {
+    CALLBACK_SENT
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|(url, _)| url.contains(method))
+        .count()
+}
+
+async fn make_order_direct(
+    coin_id: i64,
+    order_id: &str,
+    status: &str,
+    user_id: Option<i64>,
+) -> Order {
+    create!(Order {
+        order_id: order_id.to_string(),
+        coin_id,
+        telegram_username: "@buyer".to_string(),
+        user_id,
+        coin_amount: dec("5000"),
+        total_amount: dec("250.00"),
+        status: status.to_string(),
+    })
+    .await
+    .expect("order")
+}
+
+fn order_callback(order_id: &str, action: &str, chat_id: i64) -> serde_json::Value {
+    json!({
+        "callback_query": {
+            "id": format!("cb-{order_id}-{action}-{chat_id}"),
+            "data": format!("{action}:{order_id}"),
+            "from": { "id": 4242 },
+            "message": { "chat": { "id": chat_id }, "message_id": 7 },
+        },
+    })
+}
+
+#[laravel::test(app = app_with_webhook_secret)]
+async fn webhook_order_callbacks_require_group_chat_and_pending_status(app: Application) {
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        CALLBACK_SENT
+            .lock()
+            .expect("lock")
+            .push((request.url().to_string(), request.data().clone()));
+        client::response().json(json!({ "ok": true, "result": {} }))
+    });
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+    let order = make_order_direct(coin.id, "MIH-CALLBK1", "pending", Some(user.id as i64)).await;
+    let _ = order;
+
+    // (a) Callback from a different chat: ignored entirely — order
+    // stays pending and Telegram is not asked to edit or DM anything.
+    app.post("/coins/telegram/webhook/")
+        .header("x-telegram-bot-api-secret-token", "test-secret")
+        .json(order_callback("MIH-CALLBK1", "approve", 42))
+        .await
+        .assert_ok();
+    let stored = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(stored.status, "pending");
+    assert_eq!(callback_calls("editMessageCaption"), 0);
+    assert_eq!(callback_calls("sendMessage"), 0);
+
+    // Normal path: pending approve from the configured group works.
+    app.post("/coins/telegram/webhook/")
+        .header("x-telegram-bot-api-secret-token", "test-secret")
+        .json(order_callback("MIH-CALLBK1", "approve", -1001234567890))
+        .await
+        .assert_ok();
+    let stored = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(stored.status, "approved");
+    assert_eq!(callback_calls("editMessageCaption"), 1);
+    let dms_after_approve = callback_calls("sendMessage");
+    assert_eq!(dms_after_approve, 1);
+
+    // (b) Reject on the now-approved order: no-op — status unchanged,
+    // no further caption edit, no further buyer DM.
+    app.post("/coins/telegram/webhook/")
+        .header("x-telegram-bot-api-secret-token", "test-secret")
+        .json(order_callback("MIH-CALLBK1", "reject", -1001234567890))
+        .await
+        .assert_ok();
+    let stored = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(stored.status, "approved");
+    assert_eq!(callback_calls("editMessageCaption"), 1);
+    assert_eq!(callback_calls("sendMessage"), dms_after_approve);
+}
+
+#[laravel::test]
+async fn order_success_page_is_owner_only(app: Application) {
+    // S-F5: another user's order id 404s; the owner gets the page.
+    let owner = make_user(&app).await;
+    let other = create!(User {
+        name: "Other",
+        email: "other@telegram.local",
+        password: "password-password",
+    })
+    .await
+    .expect("other user");
+    create!(TelegramProfile {
+        user_id: other.id as i64,
+        telegram_id: 777002,
+        username: "other",
+    })
+    .await
+    .expect("other profile");
+    let (coin, _tier) = make_coin_with_tier().await;
+    make_order_direct(coin.id, "MIH-OWNED01", "pending", Some(owner.id as i64)).await;
+
+    app.get("/coins/order/MIH-OWNED01/success/")
+        .acting_as(&other)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_not_found();
+
+    app.get("/coins/order/MIH-OWNED01/success/")
+        .acting_as(&owner)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_ok();
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn screenshot_proxy_sends_private_cache_header(app: Application) {
+    // P-M1: the screenshot proxy gains `private, max-age=3600`.
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        if request.url().contains("getFile") {
+            client::response().json(json!({
+                "ok": true,
+                "result": { "file_path": "photos/shot_1.jpg" }
+            }))
+        } else {
+            client::response()
+                .header("content-type", "image/jpeg")
+                .body("FAKE-JPEG-BYTES")
+        }
+    });
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+    let mut order = make_order_direct(coin.id, "MIH-SHOT001", "pending", Some(user.id as i64)).await;
+    laravel::model::update!(order {
+        screenshot_telegram_file_id: "SHOT_FILE_ID".to_string(),
+    })
+    .await
+    .expect("store file id");
+    let _ = order;
+
+    app.get("/coins/order/MIH-SHOT001/screenshot/")
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_ok()
+        .assert_header("cache-control", "private, max-age=3600");
+}
+
+#[test]
+fn screenshot_hash_conflict_errors_are_recognised() {
+    // B-H4a: both drivers name the column in the constraint error.
+    assert!(app::http::handlers::coins::is_screenshot_hash_conflict(
+        &laravel::Error::msg("UNIQUE constraint failed: orders.screenshot_hash")
+    ));
+    assert!(app::http::handlers::coins::is_screenshot_hash_conflict(
+        &laravel::Error::msg(
+            "duplicate key value violates unique constraint \"orders_screenshot_hash_key\""
+        )
+    ));
+    assert!(!app::http::handlers::coins::is_screenshot_hash_conflict(
+        &laravel::Error::msg("UNIQUE constraint failed: orders.order_id")
+    ));
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn duplicate_screenshot_submit_is_friendly_and_creates_one_order(app: Application) {
+    // B-H4a (pre-check surface): the same screenshot twice yields the
+    // friendly duplicate outcome, never a second order or a 500.
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        if request.url().contains("sendPhoto") {
+            client::response().json(json!({
+                "ok": true,
+                "result": { "message_id": 9, "photo": [
+                    { "file_id": "ORDER_SHOT_ID", "width": 800, "height": 800 }
+                ] }
+            }))
+        } else {
+            client::response().json(json!({ "ok": true, "result": {} }))
+        }
+    });
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+
+    for _ in 0..2 {
+        app.post(format!("/coins/{}/order/submit/", coin.id))
+            .acting_as(&user)
+            .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+            .cookie("tg_web_check", "gate-token")
+            .form([
+                ("telegram_username", "@buyer"),
+                ("coin_amount", "5"),
+                ("total_amount", "250.00"),
+            ])
+            .attach("screenshot", Attachment::fake_image("shot.png", 96, 96))
+            .await
+            .assert_redirect();
+    }
+    assert_eq!(Order::query().count().await.expect("count"), 1);
+}

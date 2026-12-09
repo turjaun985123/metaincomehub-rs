@@ -253,7 +253,7 @@ async fn issue_reset_code(user: &User, bot_token: &str) -> laravel::Result<()> {
     }
 
     let code = generate_reset_code();
-    create!(AdminPasswordReset {
+    let entry = create!(AdminPasswordReset {
         user_id,
         code_hash: hash_reset_code(user_id, &code),
         expires_at: laravel::now() + RESET_CODE_TTL_MINUTES.minutes(),
@@ -263,8 +263,37 @@ async fn issue_reset_code(user: &User, bot_token: &str) -> laravel::Result<()> {
     let text = format!(
         "🔐 MetaIncomeHub admin password reset\n\nYour reset code is: {code}\n\nEnter it on the recovery page within {RESET_CODE_TTL_MINUTES} minutes. If you didn't request this, ignore this message — your password has not changed."
     );
-    telegram::send_message_plain(bot_token, recovery_telegram_id, &text, None).await?;
-    Ok(())
+    // Audit B-M3: a code that Telegram did not accept was still
+    // counted by the cooldown/hourly cap above (both count rows), so
+    // phantom failures locked the owner out. Only delivered codes
+    // count: on a non-delivery the just-created row is deleted and
+    // an immediate retry is allowed. The caller still flashes the
+    // same generic message (no enumeration) — the failure is logged
+    // here instead of being claimed as a send.
+    let delivered =
+        telegram::send_message_plain(bot_token, recovery_telegram_id, &text, None).await;
+    match delivered {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => {
+            tracing::error!(
+                user_id,
+                recovery_telegram_id,
+                "admin password reset code was not delivered by telegram; reset row removed so the attempt does not burn the resend cooldown or hourly cap"
+            );
+            entry.delete().await?;
+            Ok(())
+        }
+        Err(error) => {
+            tracing::error!(
+                user_id,
+                recovery_telegram_id,
+                %error,
+                "admin password reset code send failed; reset row removed so the attempt does not burn the resend cooldown or hourly cap"
+            );
+            entry.delete().await?;
+            Ok(())
+        }
+    }
 }
 
 fn invalid_reset() -> laravel::Result<Response> {

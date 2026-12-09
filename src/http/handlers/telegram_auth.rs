@@ -103,7 +103,15 @@ pub async fn tg_login(
         )
         .with_cookie(tg_cookie(&tg_token, secure))
     } else {
-        Redirect::to(input.next.as_deref().unwrap_or("/"))
+        // Audit S-F6: `next` is honoured only for local paths —
+        // anything else (external URLs, protocol-relative `//…`)
+        // falls back to `/`, closing the post-login open redirect.
+        let next = input
+            .next
+            .as_deref()
+            .filter(|n| n.starts_with('/') && !n.starts_with("//"))
+            .unwrap_or("/");
+        Redirect::to(next)
             .with_cookie(tg_cookie(&tg_token, secure))
             .into_response()
     })

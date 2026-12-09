@@ -113,7 +113,10 @@ pub struct Order {
     pub user_id: Option<i64>,
     #[default]
     pub sender_token: String,
-    pub coin_amount: i64,
+    /// Raw coin amount, exact Decimal (audit B-H1): fractional raw
+    /// amounts exist (a tier can start at 1000.001 raw), so this is
+    /// decimal(18,6) since migration 000014, never an integer/f64.
+    pub coin_amount: Decimal,
     pub total_amount: Decimal,
     #[default]
     pub screenshot_telegram_file_id: String,
@@ -142,7 +145,7 @@ impl Order {
     /// Order amount in K, exact decimal (display + message formatting;
     /// kept off f64 so 6dp-era values never drift).
     pub fn coin_amount_k(&self) -> Decimal {
-        Decimal::from(self.coin_amount) / Decimal::from(1000)
+        self.coin_amount.clone() / Decimal::from(1000)
     }
 }
 

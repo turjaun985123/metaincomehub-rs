@@ -130,8 +130,7 @@ async fn active_coin(id: i64) -> laravel::Result<Coin> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn tier_for(coin_id: i64, amount: i64) -> laravel::Result<Option<PriceTier>> {
-    let amount = Decimal::from(amount);
+async fn tier_for(coin_id: i64, amount: Decimal) -> laravel::Result<Option<PriceTier>> {
     PriceTier::query()
         .filter(PriceTier::coin_id.eq(coin_id))
         .filter(PriceTier::min_amount.le(amount.clone()))
@@ -231,19 +230,24 @@ pub async fn calculate(_user: Authenticated<User>, Query(query): Query<Calculate
     let Some(coin_id) = query.coin_id.as_deref().and_then(|v| v.parse::<i64>().ok()) else {
         return Ok(bad("coin_id is required and must be an integer"));
     };
-    let amount: i64 = query.amount.as_deref().unwrap_or("0").parse().unwrap_or(0);
+    let amount: Decimal = query
+        .amount
+        .as_deref()
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or_default();
 
     let Ok(coin) = active_coin(coin_id).await else {
         return Ok(bad("No Coin matches the given query."));
     };
 
-    let Some(tier) = tier_for(coin.id, amount).await? else {
+    let Some(tier) = tier_for(coin.id, amount.clone()).await? else {
         return Ok(bad("Amount out of range"));
     };
 
     let price_per_k = decimal_f64(&tier.price_per_k);
     let tier_label = tier.display_range();
-    let total = Decimal::from(amount) / Decimal::from(1000) * tier.price_per_k;
+    let total = amount / Decimal::from(1000) * tier.price_per_k;
     Ok(json_response(
         200,
         json!({
@@ -263,6 +267,18 @@ pub struct SubmitOrderInput {
     pub total_amount: Option<String>,
     pub payment_data: Option<String>,
     pub screenshot: Option<UploadedFile>,
+}
+
+/// Audit B-H4a: the screenshot-hash UNIQUE constraint is the dedup
+/// backstop behind the check-then-insert pre-check in `submit_order`.
+/// Both drivers name the column in their constraint error (SQLite:
+/// "UNIQUE constraint failed: orders.screenshot_hash"; PostgreSQL:
+/// "duplicate key value violates unique constraint
+/// \"orders_screenshot_hash_key\""), so a conflict is recognised by
+/// the column name and mapped to the same friendly outcome as the
+/// pre-check, never a 500.
+pub fn is_screenshot_hash_conflict(error: &laravel::Error) -> bool {
+    error.to_string().to_lowercase().contains("screenshot_hash")
 }
 
 fn back_to_form(coin_id: i64, message: &str) -> laravel::Result<Response> {
@@ -304,8 +320,15 @@ pub async fn submit_order(
         );
     }
 
-    let coin_amount_k: f64 = input.coin_amount.as_deref().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let coin_amount = (coin_amount_k * 1000.0) as i64;
+    // Audit B-H1: parse the K amount as exact Decimal and scale to
+    // raw coins in Decimal — through f64, 2.675K degraded to 2674 raw
+    // and a 1.000001K tier start was unbuyable at its own start.
+    let coin_amount_k: Decimal = input
+        .coin_amount
+        .as_deref()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_default();
+    let coin_amount = coin_amount_k * Decimal::from(1000);
 
     // Screenshot hash + duplicate check.
     let mut screenshot: Option<(Vec<u8>, String, String)> = None;
@@ -335,10 +358,10 @@ pub async fn submit_order(
     }
 
     // Tier validation + server-side total recalculation.
-    let Some(tier) = tier_for(coin.id, coin_amount).await? else {
+    let Some(tier) = tier_for(coin.id, coin_amount.clone()).await? else {
         return back_to_form(id, "Coin amount is outside the allowed range.");
     };
-    let recalc_total = Decimal::from(coin_amount) / Decimal::from(1000) * tier.price_per_k;
+    let recalc_total = coin_amount.clone() / Decimal::from(1000) * tier.price_per_k;
     let posted_total: Decimal = input
         .total_amount
         .as_deref()
@@ -359,7 +382,7 @@ pub async fn submit_order(
             telegram_username: telegram_username.clone(),
             user_id: Some(user.id as i64),
             sender_token: sender_token.clone(),
-            coin_amount,
+            coin_amount: coin_amount.clone(),
             total_amount: total_amount.clone(),
             screenshot_hash: screenshot_hash.clone(),
             status: Order::STATUS_PENDING.to_string(),
@@ -369,6 +392,15 @@ pub async fn submit_order(
             Ok(created) => {
                 order = Some(created);
                 break;
+            }
+            Err(error) if is_screenshot_hash_conflict(&error) => {
+                // Lost the dedup race between the pre-check and the
+                // insert: the UNIQUE backstop caught a duplicate
+                // screenshot — same friendly outcome as the pre-check.
+                return back_to_form(
+                    id,
+                    "This screenshot has already been submitted. Please take a new screenshot.",
+                );
             }
             Err(_) => continue,
         }
@@ -488,12 +520,17 @@ pub async fn submit_order(
 }
 
 /// Source `order_success`.
-pub async fn success(_user: Authenticated<User>, Params(order_id): Params<String>) -> laravel::Result<Page> {
+pub async fn success(user: Authenticated<User>, Params(order_id): Params<String>) -> laravel::Result<Page> {
     let order = Order::query()
         .filter(Order::order_id.eq(order_id.clone()))
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    // Audit S-F5: owner-or-admin only, like the screenshot proxy —
+    // another user's order id is a 404, not a peek at their order.
+    if order.user_id != Some(user.id as i64) && !user.is_admin {
+        return Err(laravel::abort(404));
+    }
     let coin = Coin::find(order.coin_id).await?;
     Ok(inertia::render(
         "Coins/Success",
@@ -501,7 +538,7 @@ pub async fn success(_user: Authenticated<User>, Params(order_id): Params<String
             order => json!({
                 "order_id": order.order_id,
                 "coin_name": coin.map(|c| c.name).unwrap_or_default(),
-                "coin_amount": order.coin_amount,
+                "coin_amount": order.coin_amount.clone().normalized().to_string(),
                 "total_amount": order.total_amount.to_string(),
                 "status": order.status,
                 "created_at": telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
@@ -588,7 +625,7 @@ pub async fn search(_user: Authenticated<User>, Query(query): Query<SearchQuery>
                 order_view = Some(json!({
                     "order_id": order.order_id,
                     "coin_name": coin.as_ref().map(|c| c.name.clone()).unwrap_or_default(),
-                    "coin_amount": order.coin_amount,
+                    "coin_amount": order.coin_amount.clone().normalized().to_string(),
                     "total_amount": order.total_amount.to_string(),
                     "status": order.status,
                     "created_at": telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
@@ -653,7 +690,11 @@ pub async fn screenshot_proxy(
     let (bytes, content_type) = telegram::download_file(&bot_token, &file_path)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    Ok(Response::new(bytes).with_header("content-type", content_type))
+    // Audit P-M1: screenshots are private — cache privately for an
+    // hour (the public coin/broadcast proxies use `public`).
+    Ok(Response::new(bytes)
+        .with_header("content-type", content_type)
+        .with_header("cache-control", "private, max-age=3600"))
 }
 
 /// Coin photo proxy (user order 2026-12-09): coin photos live on
@@ -721,6 +762,22 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
         return Ok(json_response(405, json!({ "ok": false })));
     }
 
+    // Audit S-F1: fail closed — a configured bot with NO webhook
+    // secret must not process unauthenticated updates at all (the
+    // check used to be skipped entirely when the secret was unset).
+    if !telegram_config.bot_token().is_empty()
+        && telegram_config
+            .webhook_secret
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .is_none()
+    {
+        tracing::error!(
+            "telegram webhook rejected: bot token is configured but TELEGRAM_WEBHOOK_SECRET is not set"
+        );
+        return Ok(json_response(403, json!({ "ok": false })));
+    }
+
     if let Some(expected) = telegram_config.webhook_secret.as_deref().filter(|s| !s.is_empty()) {
         let header = request.header("x-telegram-bot-api-secret-token").unwrap_or("");
         if header != expected {
@@ -777,6 +834,18 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
         return Ok(json_response(200, json!({ "ok": true })));
     }
 
+    // Audit S-F3/B-H3: order callbacks are only honoured from the
+    // configured admin group chat — a button pressed anywhere else
+    // (forwarded message, another chat) settles nothing.
+    let configured_group = telegram_config.group_chat_id.as_deref().unwrap_or_default();
+    if configured_group.is_empty() || chat_id.to_string() != configured_group {
+        tracing::warn!(
+            chat_id,
+            "order callback ignored: chat is not the configured group chat"
+        );
+        return Ok(json_response(200, json!({ "ok": true })));
+    }
+
     let Some(mut order) = Order::query()
         .filter(Order::order_id.eq(order_id.to_string()))
         .first()
@@ -785,6 +854,14 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
         telegram::answer_callback(bot_token, callback_id, "Order not found.").await?;
         return Ok(json_response(200, json!({ "ok": true })));
     };
+
+    // Audit S-F3/B-H2: only a PENDING order may transition — a stale
+    // keyboard or redelivery acting on an approved/cancelled order is
+    // a no-op (answer the callback, edit nothing, send no buyer DM).
+    if order.status != Order::STATUS_PENDING {
+        telegram::answer_callback(bot_token, callback_id, "Order already handled.").await?;
+        return Ok(json_response(200, json!({ "ok": true })));
+    }
 
     let (new_status, active, answer) = if action == "approve" {
         (Order::STATUS_APPROVED, "approved", "Order approved!")

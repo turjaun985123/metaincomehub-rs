@@ -953,3 +953,63 @@ F-C5, F-C9, F-H1):
   `database-sqlite`; `redis` and `sqs` (and the AWS SDK stack sqs
   dragged in) dropped — all shipped defaults are database-backed and
   nothing in `src/` selected them.
+
+## Audit fixes wave 1 (2026-12-10)
+
+Coins / Telegram / bot / auth fixes from the 2026-12-09 audit
+(`AUDIT-2026-12-09.md`). Behaviour changes:
+
+- **B-H1** — `orders.coin_amount` widened to decimal(18,6)
+  (migration `2026_12_10_000014`, mirroring 000010) and the order
+  amount is exact Decimal end-to-end: the K input is parsed as
+  Decimal and scaled ×1000 in Decimal (2.675K now stores exactly
+  2675 raw and prices ৳133.75 at ৳50/K; an order at exactly a
+  1.000001K tier start succeeds). `Order.coin_amount` and
+  `OrderMessageParts.coin_amount` are Decimal; group captions and
+  status DMs format K from Decimal with the established display
+  format; success/search props carry the amount as a normalized
+  decimal string (display unchanged).
+- **S-F1** — the Telegram webhook fails closed: when the bot token
+  is configured but `TELEGRAM_WEBHOOK_SECRET` is unset/empty, every
+  webhook request is rejected 403 (error logged) instead of being
+  processed unauthenticated.
+- **S-F2/B-H6** — bot `/admin` hardening: handled only in private
+  chats (ignored in groups/channels), and failed logins are
+  throttled per Telegram ID — 5 failures within 15 minutes lock
+  further attempts (generic reply, no credential check) until the
+  window passes; a successful login clears the counter. The counter
+  is an in-process `Mutex<HashMap>` (single-instance app; the
+  framework cache store is database-backed and this guard is
+  best-effort per-process by design).
+- **S-F3/B-H2+B-H3** — webhook order callbacks: the callback's chat
+  must equal the configured group chat id, otherwise the callback is
+  ignored; only a PENDING order may transition — approve/reject on a
+  non-pending order answers the callback but edits nothing and sends
+  no buyer DM.
+- **B-H4a** — when the order insert fails on the screenshot-hash
+  UNIQUE backstop (sibling migration), `submit_order` returns the
+  same friendly duplicate-screenshot outcome as the pre-check
+  instead of a 500 (constraint errors are recognised by the
+  `screenshot_hash` column name both drivers report).
+- **S-F5** — the order success page enforces owner-or-admin like
+  the screenshot proxy (404 otherwise).
+- **S-F6** — tg-login honours `next` only for local paths (starting
+  with `/`, not `//`); anything else falls back to `/`.
+- **S-F9** — the scaffold `example-channel` broadcast authorization
+  (which allowed every user) is removed; nothing publishes to it.
+- **B-M3** — forgotten-password: if the reset-code DM is not
+  delivered (Telegram returns no message, or the send errors), the
+  just-created reset row is deleted so the resend cooldown and
+  hourly cap only count delivered codes, an error is logged, and an
+  immediate retry is allowed. The user-facing generic message is
+  unchanged.
+- **B-M1/B-M2 (logging half)** — `send_order_status_notification`
+  logs an error with order context when the buyer DM is not
+  delivered, and `send_excel_to_group` now checks the HTTP status
+  and Telegram `ok` field and logs failures instead of discarding
+  the result. No behaviour change beyond logging.
+- **B-M4** — `fmt_timestamp` renders in Asia/Dhaka (stored UTC
+  timestamps are converted with `Timestamp::in_tz` before
+  formatting); existing format strings unchanged.
+- **P-M1 (trivial half)** — the order screenshot proxy sends
+  `Cache-Control: private, max-age=3600`.

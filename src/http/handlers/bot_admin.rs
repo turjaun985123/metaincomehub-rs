@@ -16,6 +16,39 @@ pub const ADMIN_LOGIN_INSTRUCTIONS: &str = "🔐 Admin Login — Use the format:
 
 const SESSION_HOURS: i64 = 12;
 
+/// Audit S-F2/B-H6: failed `/admin` logins are throttled per Telegram
+/// ID — 5 failures inside 15 minutes lock further attempts (even with
+/// the correct password) until the window passes; a successful login
+/// clears the counter. The framework cache was considered, but the
+/// app's cache store is database-backed and this counter is a
+/// single-instance, best-effort guard, so an in-process map is used
+/// (documented in PARITY.md).
+const ADMIN_MAX_FAILED_ATTEMPTS: usize = 5;
+const ADMIN_LOCKOUT_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+type FailedLogins = std::collections::HashMap<i64, Vec<std::time::Instant>>;
+
+static ADMIN_FAILED_LOGINS: std::sync::Mutex<FailedLogins> = std::sync::Mutex::new(std::collections::HashMap::new());
+
+fn admin_login_locked_out(telegram_id: i64) -> bool {
+    let mut attempts = ADMIN_FAILED_LOGINS.lock().unwrap_or_else(|p| p.into_inner());
+    let entry = attempts.entry(telegram_id).or_default();
+    entry.retain(|at| at.elapsed() < ADMIN_LOCKOUT_WINDOW);
+    entry.len() >= ADMIN_MAX_FAILED_ATTEMPTS
+}
+
+fn record_admin_login_failure(telegram_id: i64) {
+    let mut attempts = ADMIN_FAILED_LOGINS.lock().unwrap_or_else(|p| p.into_inner());
+    let entry = attempts.entry(telegram_id).or_default();
+    entry.retain(|at| at.elapsed() < ADMIN_LOCKOUT_WINDOW);
+    entry.push(std::time::Instant::now());
+}
+
+fn clear_admin_login_failures(telegram_id: i64) {
+    let mut attempts = ADMIN_FAILED_LOGINS.lock().unwrap_or_else(|p| p.into_inner());
+    attempts.remove(&telegram_id);
+}
+
 fn now() -> Timestamp {
     laravel::now().into()
 }
@@ -42,6 +75,14 @@ pub async fn handle_message(bot_token: &str, message: &serde_json::Value) -> lar
     };
     let from_id = message["from"]["id"].as_i64().unwrap_or(chat_id);
 
+    // Audit S-F2/B-H6: `/admin` is handled only in private chats —
+    // in groups/channels the command (credentials included) is ignored
+    // entirely, so passwords never land in group history via the bot.
+    let is_private = message["chat"]["type"].as_str() == Some("private");
+    if (text == "/admin" || text.starts_with("/admin ")) && !is_private {
+        return Ok(true);
+    }
+
     if text == "/admin" {
         telegram::bot_api(
             bot_token,
@@ -65,6 +106,14 @@ pub async fn handle_message(bot_token: &str, message: &serde_json::Value) -> lar
         }
         let (username, password) = (parts[0], parts[1..].join(" "));
 
+        // Locked out after too many recent failures: refuse without
+        // checking credentials at all (generic reply, same as a bad
+        // login), so even the correct password waits out the window.
+        if admin_login_locked_out(from_id) {
+            reply(bot_token, chat_id, "❌ Invalid username or password.").await?;
+            return Ok(true);
+        }
+
         let user = User::query()
             .filter(User::email.eq(username.to_string()))
             .first()
@@ -80,6 +129,7 @@ pub async fn handle_message(bot_token: &str, message: &serde_json::Value) -> lar
         };
 
         if let (Some(user), true) = (user, authenticated) {
+            clear_admin_login_failures(from_id);
             if let Some(existing) = BotAdminSession::query()
                 .filter(BotAdminSession::telegram_id.eq(from_id))
                 .first()
@@ -100,6 +150,7 @@ pub async fn handle_message(bot_token: &str, message: &serde_json::Value) -> lar
             )
             .await?;
         } else {
+            record_admin_login_failure(from_id);
             reply(bot_token, chat_id, "❌ Invalid username or password.").await?;
         }
         return Ok(true);

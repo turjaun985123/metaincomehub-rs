@@ -4,6 +4,8 @@
 use hmac::{Hmac, Mac};
 use laravel::http::client;
 use laravel::model::{create, update};
+use laravel::numeric::Decimal;
+use laravel::time::Dates;
 use serde::Deserialize;
 use sha2::Sha256;
 
@@ -413,7 +415,10 @@ pub async fn send_excel_to_group(
         id_count
     );
     let url = format!("https://api.telegram.org/bot{bot_token}/sendDocument");
-    let _ = client::post(&url)
+    // Audit B-M2: this send used to discard the result entirely — a
+    // rejected workbook vanished with no trace. Check the HTTP status
+    // and Telegram's `ok` field and log every failure (never the token).
+    match client::post(&url)
         .form([
             ("chat_id", group.to_string()),
             ("caption", caption),
@@ -424,7 +429,28 @@ pub async fn send_excel_to_group(
             client::Attachment::from_data(file_bytes, file_name.to_string())
                 .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         )
-        .await;
+        .await
+    {
+        Ok(response) => {
+            let status = response.status();
+            let body: serde_json::Value = response.json().unwrap_or(serde_json::Value::Null);
+            if body["ok"].as_bool() != Some(true) {
+                tracing::error!(
+                    method = "sendDocument",
+                    status = status.as_u16(),
+                    error = %body,
+                    "telegram send_excel_to_group failed — workbook not delivered to the group"
+                );
+            }
+        }
+        Err(error) => {
+            tracing::error!(
+                method = "sendDocument",
+                %error,
+                "telegram send_excel_to_group request failed — workbook not delivered to the group"
+            );
+        }
+    }
 }
 
 /// Send a photo to a chat and return the `file_id` of the LARGEST size
@@ -502,7 +528,7 @@ pub async fn notify_order_status(bot_token: &str, order: &crate::models::Order) 
         coin_name,
         sender_token: order.sender_token.clone(),
         sender_token_label,
-        coin_amount: order.coin_amount,
+        coin_amount: order.coin_amount.clone(),
         total_amount: order.total_amount.to_string(),
         status: order.status.clone(),
         created_at: order.created_at,
@@ -608,10 +634,17 @@ pub fn escape_md_v1(text: &str) -> String {
     out
 }
 
-/// Format a timestamp the way the source's `strftime` calls do.
-/// `Timestamp`'s Display is ISO-8601 (`2026-12-08T17:32:20Z`), so the
-/// pieces are sliced out deterministically.
+/// Format a timestamp the way the source's `strftime` calls do, in the
+/// app timezone (Asia/Dhaka) — audit B-M4: stored timestamps are UTC,
+/// and rendering them unconverted put every caption/DM 6 hours off
+/// (and on the wrong day for 00:00–05:59 local orders). Conversion
+/// follows the codebase's zoned-conversion pattern (`Timestamp::in_tz`,
+/// as in the framework time guide); on a conversion failure the UTC
+/// rendering is kept rather than dropping the timestamp.
 pub fn fmt_timestamp(ts: &laravel::time::Timestamp, pattern: &str) -> String {
+    if let Ok(zoned) = ts.in_tz("Asia/Dhaka") {
+        return zoned.format(pattern);
+    }
     let iso = ts.to_string();
     let (date, time) = iso.split_once('T').unwrap_or((iso.as_str(), ""));
     let mut parts = date.split('-');
@@ -648,11 +681,23 @@ pub struct OrderMessageParts {
     pub coin_name: String,
     pub sender_token: String,
     pub sender_token_label: String,
-    pub coin_amount: i64,
+    pub coin_amount: Decimal,
     pub total_amount: String,
     pub status: String,
     pub created_at: laravel::time::Timestamp,
     pub payments: Vec<(String, String)>, // (method name, user number)
+}
+
+/// Display an exact raw coin amount in K, in the established format:
+/// whole K as `5K`, fractional K with two decimals (`5.50K`) — computed
+/// in Decimal so fractional raw amounts never drift through f64.
+fn amount_k_display(coin_amount: &Decimal) -> String {
+    let k = coin_amount.clone() / Decimal::from(1000);
+    if k.is_integer() {
+        format!("{}K", k.normalized())
+    } else {
+        format!("{}K", k.round(2))
+    }
 }
 
 /// Source `_build_message`: Markdown (v1) order caption for the group.
@@ -679,14 +724,7 @@ pub fn build_order_message(parts: &OrderMessageParts) -> String {
         format!("{}: `{}`\n", escape_md_v1(label), escape_md_v1(&parts.sender_token))
     };
 
-    let amount_display = {
-        let raw_k = parts.coin_amount as f64 / 1000.0;
-        if raw_k == raw_k.trunc() {
-            format!("{}K", raw_k as i64)
-        } else {
-            format!("{raw_k:.2}K")
-        }
-    };
+    let amount_display = amount_k_display(&parts.coin_amount);
 
     let (status_display, status_emoji) = match parts.status.as_str() {
         "approved" => ("Approved", "✅"),
@@ -770,14 +808,7 @@ pub async fn send_order_status_notification(
     } else {
         ("❌", "Cancelled")
     };
-    let amount_display = {
-        let raw_k = parts.coin_amount as f64 / 1000.0;
-        if raw_k == raw_k.trunc() {
-            format!("{}K", raw_k as i64)
-        } else {
-            format!("{raw_k:.2}K")
-        }
-    };
+    let amount_display = amount_k_display(&parts.coin_amount);
     let text = format!(
         "🪙 *Coin Order Update*\n━━━━━━━━━━━━━━━━━━━━\n📋 Order ID: `#{}`\n📅 Date: {}\n💰 Amount: {amount_display} {}\n💵 Price: ৳{}\n📊 Status: {status_emoji} {status_text}\n━━━━━━━━━━━━━━━━━━━━\nThank you for your order! 🎉",
         parts.order_id,
@@ -785,7 +816,10 @@ pub async fn send_order_status_notification(
         escape_md_v1(&parts.coin_name),
         parts.total_amount,
     );
-    let _ = bot_api(
+    // Audit B-M1 (logging half): a rejected status DM must not pass
+    // silently — `bot_api` already logs Telegram's error body, and this
+    // layer adds the order context before returning.
+    let delivered = bot_api(
         bot_token,
         "sendMessage",
         serde_json::json!({
@@ -796,6 +830,14 @@ pub async fn send_order_status_notification(
         }),
     )
     .await?;
+    if delivered.is_none() {
+        tracing::error!(
+            method = "sendMessage",
+            order_id = %parts.order_id,
+            chat_id,
+            "order status notification was not delivered to the buyer"
+        );
+    }
     Ok(())
 }
 
@@ -1016,6 +1058,16 @@ mod tests {
     }
 
     #[test]
+    fn fmt_timestamp_renders_in_asia_dhaka_not_utc() {
+        // Audit B-M4: 2026-12-09T20:00Z is 2026-12-10 02:00 in Dhaka.
+        let ts = "2026-12-09T20:00:00Z"
+            .parse::<laravel::time::Timestamp>()
+            .expect("ts");
+        assert_eq!(fmt_timestamp(&ts, "%b %d, %Y %H:%M"), "Dec 10, 2026 02:00");
+        assert_eq!(fmt_timestamp(&ts, "%Y-%m-%d"), "2026-12-10");
+    }
+
+    #[test]
     fn escapes_markdown_v2() {
         assert_eq!(escape_md("a_b.c!"), "a\\_b\\.c\\!");
     }
@@ -1044,7 +1096,7 @@ mod tests {
             coin_name: "PopCoin".to_string(),
             sender_token: String::new(),
             sender_token_label: "Sender Username / Coupon Code".to_string(),
-            coin_amount: 5500,
+            coin_amount: "5500".parse::<Decimal>().expect("decimal"),
             total_amount: "275.00".to_string(),
             status: "pending".to_string(),
             created_at: laravel::time::Timestamp::from_second(1_700_000_000).expect("ts"),
