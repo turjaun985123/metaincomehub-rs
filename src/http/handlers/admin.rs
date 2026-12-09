@@ -716,8 +716,11 @@ pub struct CoinFormInput {
 /// Parse + validate the `tiers_json` payload (user order 2026-12-09).
 /// Bounds are entered in K and may carry up to 6 decimal places; more
 /// precision is rejected with a clear error (never silently rounded —
-/// these are money-like inputs). Tiers start at 1K: the start may not
-/// be below 1. Returns `(min_raw, max_raw, price_per_k)` as exact
+/// these are money-like inputs). There is no minimum tier start: the
+/// add-tier form defaults the start to 1 (1K), but a start below 1K is
+/// accepted and simply calculated as K (user clarification
+/// 2026-12-09); the start must still be positive. Returns
+/// `(min_raw, max_raw, price_per_k)` as exact
 /// decimals — storage stays in raw coins (K × 1000), so 1.000001K is
 /// stored as exactly 1000.001 raw.
 fn parse_tier_inputs(
@@ -755,8 +758,8 @@ fn parse_tier_inputs(
         let min_k = field("min_k", "the start (K)")?;
         let max_k = field("max_k", "the end (K)")?;
         let price = field("price_per_k", "the price per K")?;
-        if min_k < Decimal::from(1) {
-            return Err(format!("Tier {n}: tiers start at 1K — the start cannot be below 1."));
+        if min_k <= Decimal::default() {
+            return Err(format!("Tier {n}: the start must be above 0."));
         }
         if max_k < min_k {
             return Err(format!("Tier {n}: the end cannot be below the start."));

@@ -210,16 +210,43 @@ async fn coin_tier_seven_decimal_places_are_rejected(app: Application) {
 }
 
 #[laravel::test]
-async fn coin_tier_start_below_one_k_is_rejected(app: Application) {
-    // User order 2026-12-09: tiers start at 1K, not below.
+async fn coin_tier_start_below_one_k_is_accepted(app: Application) {
+    // User clarification 2026-12-09: the 1K minimum start is NOT
+    // required — a tier may start below 1K; the values simply
+    // calculate as K. 0.5K start is stored exactly as raw 500.
     let admin = make_user("tierlow-admin@telegram.local", true).await;
 
     app.post("/admin/coins/new/")
         .acting_as(&admin)
         .form(coin_form(r#"[{"min_k":"0.5","max_k":"2","price_per_k":"1"}]"#))
         .await
-        .assert_redirect_to("/admin/coins/new/");
-    assert_eq!(Coin::query().count().await.expect("count"), 0);
+        .assert_redirect_to("/admin/coins/");
+
+    let coin = Coin::query().first().await.expect("coin").expect("coin row");
+    let tiers = PriceTier::query().get().await.expect("tiers");
+    assert_eq!(tiers.len(), 1);
+    let dec = |s: &str| s.parse::<laravel::numeric::Decimal>().expect("decimal");
+    assert_eq!(tiers[0].min_amount, dec("500"));
+    assert_eq!(tiers[0].max_amount, dec("2000"));
+    assert_eq!(tiers[0].price_per_k, dec("1"));
+
+    // Calculator: 500 raw coins = 0.5K at 1 per K — the exact total
+    // is 0.5 × 1 = 0.5 (hand-computed Decimal expectation).
+    let buyer = make_user("tierlow-buyer@telegram.local", false).await;
+    create!(app::models::TelegramProfile {
+        user_id: buyer.id as i64,
+        telegram_id: 777002,
+        username: "tierlowbuyer",
+    })
+    .await
+    .expect("profile");
+    app.get(format!("/coins/api/calculate/?coin_id={}&amount=500", coin.id))
+        .acting_as(&buyer)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "total": 0.5, "price_per_k": 1.0, "tier_label": "0.5K – 2K" }));
 }
 
 #[laravel::test]

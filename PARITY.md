@@ -490,6 +490,15 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   exactly 0.000002), `tests/admin_orders.rs` (K entry stored as exact
   raw bounds; 7dp rejected; start below 1K rejected),
   `tests/admin_instagram.rs` (6dp `price_per_ok` saves; 7dp rejected).
+  **Clarification 2026-12-09 (later the same day):** the user ruled
+  the minimum-start rule is *not* required — "tiers start at 1K — the
+  start cannot be below 1. this is not required but it will be
+  calculate as K". The `start >= 1K` validation is removed; the
+  add-tier default start stays `1` (= 1K) and the start must still be
+  positive, but a start below 1K (e.g. 0.5K) is now accepted, stored
+  exactly (raw 500) and priced by the calculator as K. Tests:
+  `tests/admin_orders.rs` (start below 1K accepted + stored exactly +
+  calculator-priced; 7dp still rejected).
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the

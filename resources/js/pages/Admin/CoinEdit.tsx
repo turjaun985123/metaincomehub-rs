@@ -141,7 +141,8 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                             </button>
                         </div>
                         <p className="mb-2 text-xs" style={{ color: 'var(--muted)' }}>
-                            Amounts are in K (1K = 1000 coins), up to 6 decimal places. Tiers start at 1K.
+                            Amounts are in K (1K = 1000 coins), up to 6 decimal places. New tiers start at 1K by
+                            default; a tier may start below 1K.
                         </p>
                         {form.tiers.map((tier, i) => (
                             <div key={i} className="mb-2 flex items-center gap-2 text-sm">
