@@ -138,7 +138,10 @@ pub async fn send_one(bot_token: &str, chat_id: i64, text: &str) -> SendOutcome 
     )
     .await;
     if is_parse_error(&outcome) {
-        tracing::warn!(chat_id, "telegram rejected the broadcast formatting; resending as plain text");
+        tracing::warn!(
+            chat_id,
+            "telegram rejected the broadcast formatting; resending as plain text"
+        );
         return bot_api_call(
             bot_token,
             "sendMessage",
@@ -162,7 +165,10 @@ pub async fn send_photo_one(bot_token: &str, chat_id: i64, file_id: &str, captio
     }
     let outcome = bot_api_call(bot_token, "sendPhoto", payload).await;
     if is_parse_error(&outcome) {
-        tracing::warn!(chat_id, "telegram rejected the caption formatting; resending as plain text");
+        tracing::warn!(
+            chat_id,
+            "telegram rejected the caption formatting; resending as plain text"
+        );
         let mut plain = serde_json::json!({ "chat_id": chat_id, "photo": file_id });
         if !caption.is_empty() {
             plain["caption"] = serde_json::Value::String(caption.to_string());

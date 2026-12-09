@@ -68,12 +68,7 @@ async fn request_code(app: &Application, username: &str) {
         .assert_redirect_to("/admin/forgottenpassword");
 }
 
-async fn submit_reset(
-    app: &Application,
-    username: &str,
-    code: &str,
-    password: &str,
-) -> laravel::testing::TestResponse {
+async fn submit_reset(app: &Application, username: &str, code: &str, password: &str) -> laravel::testing::TestResponse {
     app.post("/admin/forgottenpassword/reset/")
         .form([
             ("username", username),
@@ -153,7 +148,10 @@ async fn saved_recovery_id_wins_over_the_linked_profile(app: Application) {
     // The code went to the SAVED recovery ID, not the profile's chat.
     let _ = code_sent_to(555010);
     let sent = SENT.lock().expect("sent lock");
-    assert!(sent.iter().all(|(id, _)| *id != 999999), "profile chat must not receive the code");
+    assert!(
+        sent.iter().all(|(id, _)| *id != 999999),
+        "profile chat must not receive the code"
+    );
 }
 
 #[laravel::test(app = app_with_telegram)]

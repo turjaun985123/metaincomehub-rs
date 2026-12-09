@@ -310,7 +310,10 @@ mod tests {
         assert_eq!(to_markdown_v2("v1.0 — Active"), "v1\\.0 — Active");
         assert_eq!(to_markdown_v2("Free & Instant"), "Free & Instant");
         assert_eq!(to_markdown_v2("100+50=150!"), "100\\+50\\=150\\!");
-        assert_eq!(to_markdown_v2("(new) [offer] {today}"), "\\(new\\) \\[offer\\] \\{today\\}");
+        assert_eq!(
+            to_markdown_v2("(new) [offer] {today}"),
+            "\\(new\\) \\[offer\\] \\{today\\}"
+        );
         assert_eq!(to_markdown_v2("a ** b"), "a \\*\\* b");
     }
 

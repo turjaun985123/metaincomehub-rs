@@ -159,10 +159,7 @@ pub async fn forgotten_page() -> laravel::Result<Page> {
 /// Request a reset code. Always answers with the same generic message;
 /// a code is only created (and sent) for an admin who saved a recovery
 /// Telegram ID, subject to the resend cooldown + hourly cap.
-pub async fn forgotten_request(
-    telegram_config: Section<Telegram>,
-    request: Request,
-) -> laravel::Result<Response> {
+pub async fn forgotten_request(telegram_config: Section<Telegram>, request: Request) -> laravel::Result<Response> {
     let input: AdminForgotInput = request.parse().unwrap_or(AdminForgotInput { username: None });
     let username = input.username.unwrap_or_default().trim().to_string();
 
@@ -342,7 +339,10 @@ pub async fn save_recovery_telegram(auth: Auth<User>, request: Request) -> larav
         match raw.parse::<i64>() {
             Ok(id) => Some(id),
             Err(_) => {
-                inertia::flash("error", "Recovery Telegram ID must be a number (your Telegram user ID).")?;
+                inertia::flash(
+                    "error",
+                    "Recovery Telegram ID must be a number (your Telegram user ID).",
+                )?;
                 return Ok(Redirect::to("/admin/").into_response());
             }
         }
