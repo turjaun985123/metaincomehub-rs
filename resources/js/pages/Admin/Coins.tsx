@@ -80,21 +80,9 @@ export default function AdminCoins({ coins, hidden_coins }: Props) {
             <div key={coin.id} className="adm-card adm-coin-row">
                 <div className="adm-coin-info">
                     {coin.image_url ? (
-                        <img
-                            src={coin.image_url}
-                            alt={coin.name}
-                            className="h-14 w-14 shrink-0 rounded-xl object-cover"
-                            style={{ border: '1px solid var(--accent)' }}
-                        />
+                        <img src={coin.image_url} alt={coin.name} className="adm-coin-thumb" />
                     ) : (
-                        <div
-                            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl text-2xl"
-                            style={{
-                                background: 'var(--accent-dim)',
-                                border: '1px solid var(--accent)',
-                                color: 'var(--accent)',
-                            }}
-                        >
+                        <div className="adm-coin-thumb adm-coin-thumb-icon">
                             <i className="fas fa-coins" />
                         </div>
                     )}

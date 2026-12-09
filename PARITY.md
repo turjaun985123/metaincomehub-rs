@@ -585,6 +585,25 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   history + delivery rows (truncate pattern), Configs row lists,
   Dashboard cards/recent orders, OrderDetail, PickDate. CSS/markup
   only; no endpoints or behaviour changed.
+  **Polish pass (later the same day, user: "professional lagtache
+  na"):** the wrapped flex actions still read as scattered — ragged
+  widths, a stretched Delete button, uneven rows. The actions are
+  now a uniform grid on their own line under the info block
+  (`.adm-coin-actions`): equal-width, equal-height buttons — 3 per
+  row on phones, 2 per row at ≤430px, one equal row from 768px up —
+  grouped by kind as before (mint Replace/Upload, neutral Edit,
+  muted toggles that fill mint when ON, red Delete coin / Remove
+  photo). The thumbnail investigation found the markup innocent:
+  the img kept its exact pre-fix classes and renders at 3.5rem with
+  `object-fit: cover`; what the user saw inside it (a tiny "Edit"
+  pill) is the centre slice of the coin's current photo, which is
+  itself a 777×112 screenshot strip of this admin row uploaded at
+  22:10. The thumb now uses a dedicated `.adm-coin-thumb` class
+  (explicit 3.5rem square, cover) so its size no longer depends on
+  utility-class cascade, and anchors wide uploads left
+  (`object-position: left center`), where the coin artwork sits in
+  such screenshot-style photos. CSS/markup only; the ConfirmModal
+  wiring and toggle logic are untouched.
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the
