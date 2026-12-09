@@ -3662,6 +3662,40 @@ body {
     border-radius: 16px;
     padding: 1.25rem;
 }
+/* Coins list rows: two flex groups so the action buttons can never
+   crush the info block. The info block (photo + name + meta) keeps a
+   protected basis/minimum width; the actions group wraps onto its
+   own line under it when the row no longer fits side by side (a row
+   carries up to six nowrap buttons). */
+.adm-coin-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1rem;
+}
+.adm-coin-info {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex: 1 1 15rem;
+    min-width: 12rem;
+}
+.adm-coin-text {
+    min-width: 0;
+}
+.adm-coin-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.adm-coin-actions {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
 .adm-label {
     display: block;
     font-size: 0.8rem;
@@ -4019,7 +4053,7 @@ body {
 
 .admin-orders .order-cards-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
     gap: 16px;
     padding-bottom: 40px;
     width: 100%;

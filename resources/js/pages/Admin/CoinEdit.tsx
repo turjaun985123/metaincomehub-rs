@@ -145,7 +145,7 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                             default; a tier may start below 1K.
                         </p>
                         {form.tiers.map((tier, i) => (
-                            <div key={i} className="mb-2 flex items-center gap-2 text-sm">
+                            <div key={i} className="mb-2 flex flex-wrap items-center gap-2 text-sm">
                                 <input
                                     type="text"
                                     inputMode="decimal"
@@ -158,7 +158,7 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                         )
                                     }
                                     className="adm-input"
-                                    style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
+                                    style={{ flex: '1 1 6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>K –</span>
                                 <input
@@ -173,7 +173,7 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                         )
                                     }
                                     className="adm-input"
-                                    style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
+                                    style={{ flex: '1 1 6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>K @</span>
                                 <input
@@ -188,7 +188,7 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                         )
                                     }
                                     className="adm-input"
-                                    style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
+                                    style={{ flex: '1 1 6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>/K</span>
                                 <button

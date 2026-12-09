@@ -93,7 +93,7 @@ export default function AdminUsers({ profiles, total, page, pages, q }: Props) {
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Search name, @username, Telegram ID or email"
                         className="adm-input"
-                        style={{ flex: 1, padding: '0.55rem 0.85rem', fontSize: '0.9rem' }}
+                        style={{ flex: 1, minWidth: 0, padding: '0.55rem 0.85rem', fontSize: '0.9rem' }}
                     />
                     <button type="submit" className="adm-btn adm-btn-accent" style={{ padding: '0.55rem 1.1rem' }}>
                         <i className="fa-solid fa-magnifying-glass" /> Search

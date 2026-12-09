@@ -241,7 +241,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                             Counts are whole OKs; the price per OK accepts up to 6 decimal places.
                         </p>
                         {form.tiers.map((tier, i) => (
-                            <div key={i} className="mb-2 flex items-center gap-2 text-sm">
+                            <div key={i} className="mb-2 flex flex-wrap items-center gap-2 text-sm">
                                 <span style={{ color: 'var(--muted)' }}>From</span>
                                 <input
                                     type="number"
@@ -255,7 +255,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                         )
                                     }
                                     className="adm-input"
-                                    style={{ width: '5.5rem', padding: '0.4rem 0.6rem' }}
+                                    style={{ flex: '1 1 5.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>to</span>
                                 <input
@@ -277,7 +277,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                         )
                                     }
                                     className="adm-input"
-                                    style={{ width: '5.5rem', padding: '0.4rem 0.6rem' }}
+                                    style={{ flex: '1 1 5.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>@ ৳</span>
                                 <input
@@ -291,7 +291,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                         )
                                     }
                                     className="adm-input"
-                                    style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
+                                    style={{ flex: '1 1 6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <button
                                     type="button"

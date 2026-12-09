@@ -543,6 +543,36 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   + persists, props split between `coins` / `hidden_coins`, unhide
   restores, non-admin forbidden) and `tests/coins.rs` (home list
   excludes, detail 404s, calculate finds no coin).
+- **2026-12-09 — Coins list row layout fix + admin-wide mobile
+  row audit** (user screenshot, then: "mobile e design problem
+  marattok problem"): a coin with a photo — five, now six, nowrap
+  action buttons in a non-wrapping flex row — crushed the
+  name/meta block into a word-by-word vertical stack. The Coins
+  row is now two flex groups (`.adm-coin-info` / `.adm-coin-actions`
+  in `app.css`, markup in `Admin/Coins.tsx`): the info block
+  carries a protected flex basis (15rem) and minimum width
+  (12rem), so the meta line ("Active · Custom photo set · …") can
+  only ever wrap at phrase boundaries, and the actions group wraps
+  onto its own line under the info block when the row no longer
+  fits side by side — in both admin shells (mobile <1024px,
+  desktop ≥1024px) and with all six actions (Upload/Replace, Edit,
+  Token, Hide, Delete coin, Remove photo). Rows with and without a
+  photo now keep one consistent, compact height. The same audit
+  swept every other admin list/row at mobile widths and fixed the
+  same failure family where it existed: the CoinEdit and
+  SessionEdit price-tier editor rows (three fixed-width inputs +
+  separators in a nowrap flex, ~420–445px of content in a ~320px
+  card — inputs now carry a flexible basis and the rows wrap), the
+  Users search input (can now shrink below its min-content size
+  instead of overflowing the page when the Clear button shows),
+  and the Orders card grid (track minimum is now
+  `min(300px, 100%)` so a sub-300px viewport cannot overflow).
+  Everything else checked was already safe and is unchanged:
+  Orders cards/head (header wraps, label/value rows wrap, actions
+  flex), Users rows + bulk bar, Sessions, Submissions, Broadcast
+  history + delivery rows (truncate pattern), Configs row lists,
+  Dashboard cards/recent orders, OrderDetail, PickDate. CSS/markup
+  only; no endpoints or behaviour changed.
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the
