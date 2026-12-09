@@ -16,7 +16,12 @@ async fn make_user(email: &str) -> User {
     // gate treats profile-less sessions as "no Telegram" (gate_matrix).
     // telegram_id just needs to be unique per test user: derive it from
     // the email bytes.
-    let telegram_id: i64 = email.bytes().fold(880_000i64, |acc, b| acc * 31 + i64::from(b)) % 900_000_000 + 10_000;
+    let telegram_id: i64 = (email
+        .bytes()
+        .fold(880_000i64, |acc, b| acc.wrapping_mul(31).wrapping_add(i64::from(b)))
+        .unsigned_abs()
+        % 900_000_000) as i64
+        + 10_000;
     create!(TelegramProfile {
         user_id: user.id as i64,
         telegram_id,
