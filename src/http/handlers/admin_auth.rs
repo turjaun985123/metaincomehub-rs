@@ -97,9 +97,14 @@ pub async fn logout(auth: Auth<User>) -> laravel::Result<Response> {
 // /admin/forgottenpassword URL, which admins save ahead of time —
 // together with the recovery Telegram ID they store on their account
 // from the Dashboard Security card. A reset code is sent by the bot
-// to that SAVED Telegram ID only. Every response is generic —
-// nothing reveals whether an account exists, is an admin, or has a
-// recovery ID saved.
+// to that SAVED Telegram ID only, and the page identifies the
+// account by that same ID alone (user ruling 2026-12-09: Telegram
+// ID only — no username/user-id entry). Flow (user, 2026-12-09):
+// page 1 sends the code AND confirms it; only a confirmed code
+// leads to page 2 (/admin/forgottenpassword/password/), which takes
+// the new password and only then burns the code. Every response is
+// generic — nothing reveals whether an account exists, is an admin,
+// or has a recovery ID saved.
 
 const FORGOT_GENERIC_MESSAGE: &str =
     "If that admin account exists and has a recovery Telegram ID saved, a reset code has been sent.";
@@ -109,37 +114,48 @@ const RESET_HOURLY_CAP: u64 = 5;
 
 #[laravel::input]
 pub struct AdminForgotInput {
-    pub username: Option<String>,
+    pub telegram_id: Option<String>,
 }
 
 #[laravel::input]
-pub struct AdminResetInput {
-    pub username: Option<String>,
+pub struct AdminConfirmInput {
     pub code: Option<String>,
+}
+
+#[laravel::input]
+pub struct AdminPasswordInput {
     pub password: Option<String>,
     pub password_confirmation: Option<String>,
 }
+
+/// Session keys for the two-step recovery flow: page 1 stores the
+/// pending Telegram ID when a code is requested; a successful code
+/// confirmation adds the confirmed reset row + account. Page 2 (new
+/// password) requires the confirmed pair.
+const FORGOT_PENDING_TELEGRAM_ID: &str = "forgot_pending_telegram_id";
+const FORGOT_CONFIRMED_RESET_ID: &str = "forgot_confirmed_reset_id";
+const FORGOT_CONFIRMED_USER_ID: &str = "forgot_confirmed_user_id";
 
 fn now() -> Timestamp {
     laravel::now().into()
 }
 
-/// The recovery lookup: a user matched by email, name, or numeric
-/// user ID (the recovery page accepts "username or user id").
-async fn find_user(username: &str) -> laravel::Result<Option<User>> {
-    if let Ok(id) = username.parse::<u64>()
-        && let Some(user) = User::find(id).await?
-    {
-        return Ok(Some(user));
-    }
+/// The recovery lookup (user ruling 2026-12-09, later the same day):
+/// the page accepts ONLY the recovery Telegram ID saved on the
+/// account — matched against `users.recovery_telegram_id`, admins
+/// only. Usernames, emails and database user IDs deliberately do NOT
+/// match: with an identifier anyone can guess, anyone could spray
+/// meaningless reset requests at the server; the saved Telegram ID
+/// is the one identifier only the account owner knows is theirs.
+async fn find_admin_by_recovery_id(raw: &str) -> laravel::Result<Option<User>> {
+    let Ok(telegram_id) = raw.parse::<i64>() else {
+        return Ok(None);
+    };
     Ok(User::query()
-        .filter(User::email.eq(username.to_string()))
+        .filter(User::recovery_telegram_id.eq(telegram_id))
         .first()
         .await?
-        .or(User::query()
-            .filter(User::name.eq(username.to_string()))
-            .first()
-            .await?))
+        .filter(|u| u.is_admin))
 }
 
 fn hash_reset_code(user_id: i64, code: &str) -> String {
@@ -159,15 +175,35 @@ pub async fn forgotten_page() -> laravel::Result<Page> {
 /// Request a reset code. Always answers with the same generic message;
 /// a code is only created (and sent) for an admin who saved a recovery
 /// Telegram ID, subject to the resend cooldown + hourly cap.
-pub async fn forgotten_request(telegram_config: Section<Telegram>, request: Request) -> laravel::Result<Response> {
-    let input: AdminForgotInput = request.parse().unwrap_or(AdminForgotInput { username: None });
-    let username = input.username.unwrap_or_default().trim().to_string();
+pub async fn forgotten_request(
+    telegram_config: Section<Telegram>,
+    session: Session,
+    request: Request,
+) -> laravel::Result<Response> {
+    let input: AdminForgotInput = request.parse().unwrap_or(AdminForgotInput { telegram_id: None });
+    let telegram_id = input.telegram_id.unwrap_or_default().trim().to_string();
 
-    if !username.is_empty()
-        && let Some(user) = find_user(&username).await?
-        && user.is_admin
-    {
-        issue_reset_code(&user, telegram_config.bot_token()).await?;
+    let matched = if telegram_id.is_empty() {
+        None
+    } else {
+        find_admin_by_recovery_id(&telegram_id).await?
+    };
+    match matched {
+        Some(user) => {
+            // Page 1 continues with the confirm step: remember which
+            // account the code was requested for (session only, never
+            // the URL), and drop any confirmed state from an earlier
+            // run — a fresh request restarts the flow.
+            session.put(FORGOT_PENDING_TELEGRAM_ID, telegram_id);
+            let _ = session.pull::<String>(FORGOT_CONFIRMED_RESET_ID);
+            let _ = session.pull::<String>(FORGOT_CONFIRMED_USER_ID);
+            issue_reset_code(&user, telegram_config.bot_token()).await?;
+        }
+        None => {
+            // Server-side only — the response stays generic either
+            // way, so a requester learns nothing from this.
+            tracing::warn!("admin password reset requested with an unmatched recovery telegram id");
+        }
     }
 
     inertia::flash("status", FORGOT_GENERIC_MESSAGE)?;
@@ -236,35 +272,20 @@ fn invalid_reset() -> laravel::Result<Response> {
     Ok(Redirect::to("/admin/forgottenpassword").into_response())
 }
 
-/// Verify a reset code and set the new password. Code failures all
-/// share one generic error; a wrong try burns one of the code's 5
-/// attempts. On success the code is burned, every other outstanding
-/// code and all bot admin sessions for the account are dropped, and
-/// the changed password hash makes the framework reject the user's
-/// other web sessions on their next request (per-session password
-/// fingerprint).
-pub async fn forgotten_reset(request: Request) -> laravel::Result<Response> {
-    let input: AdminResetInput = request.parse().unwrap_or(AdminResetInput {
-        username: None,
-        code: None,
-        password: None,
-        password_confirmation: None,
-    });
-    let username = input.username.unwrap_or_default().trim().to_string();
+/// Page 1, step 2: confirm the code (user flow 2026-12-09 — this
+/// page sends the code AND confirms it; only then does the flow move
+/// to the password page). A correct code marks the reset as
+/// confirmed in the session (the code itself is NOT burned yet) and
+/// redirects to the password page. Code failures all share one
+/// generic error; a wrong try burns one of the code's 5 attempts.
+pub async fn forgotten_confirm(session: Session, request: Request) -> laravel::Result<Response> {
+    let input: AdminConfirmInput = request.parse().unwrap_or(AdminConfirmInput { code: None });
     let code = input.code.unwrap_or_default().trim().to_string();
-    let password = input.password.unwrap_or_default();
-    let confirmation = input.password_confirmation.unwrap_or_default();
 
-    if password.len() < 8 {
-        inertia::flash("error", "New password must be at least 8 characters.")?;
-        return Ok(Redirect::to("/admin/forgottenpassword").into_response());
-    }
-    if password != confirmation {
-        inertia::flash("error", "Passwords do not match.")?;
-        return Ok(Redirect::to("/admin/forgottenpassword").into_response());
-    }
-
-    let Some(user) = find_user(&username).await?.filter(|u| u.is_admin) else {
+    let Some(pending) = session.get::<String>(FORGOT_PENDING_TELEGRAM_ID) else {
+        return invalid_reset();
+    };
+    let Some(user) = find_admin_by_recovery_id(&pending).await? else {
         return invalid_reset();
     };
     let user_id = user.id as i64;
@@ -289,7 +310,76 @@ pub async fn forgotten_reset(request: Request) -> laravel::Result<Response> {
         return invalid_reset();
     }
 
-    let mut user = user;
+    session.put(FORGOT_CONFIRMED_RESET_ID, entry.id.to_string());
+    session.put(FORGOT_CONFIRMED_USER_ID, user_id.to_string());
+    Ok(Redirect::to("/admin/forgottenpassword/password/").into_response())
+}
+
+/// Page 2: new password only. Requires the session's confirmed-reset
+/// state; without it the visitor is bounced back to page 1.
+pub async fn forgotten_password_page(session: Session) -> laravel::Result<Response> {
+    if session.get::<String>(FORGOT_CONFIRMED_RESET_ID).is_some() {
+        Ok(inertia::render("Admin/ForgottenPasswordPassword", props! {}).into_response())
+    } else {
+        Ok(Redirect::to("/admin/forgottenpassword").into_response())
+    }
+}
+
+/// Page 2 submit: set the new password, THEN burn the code. The
+/// code's 10-minute expiry is re-checked here — if it lapsed between
+/// confirmation and submit, the flow fails generic and restarts at
+/// page 1. On success every other outstanding code and all bot admin
+/// sessions for the account are dropped, the session flow state is
+/// cleared, and the changed password hash makes the framework reject
+/// the user's other web sessions on their next request (per-session
+/// password fingerprint).
+pub async fn forgotten_password_set(session: Session, request: Request) -> laravel::Result<Response> {
+    let (Some(reset_id), Some(user_id)) = (
+        session.get::<String>(FORGOT_CONFIRMED_RESET_ID),
+        session.get::<String>(FORGOT_CONFIRMED_USER_ID),
+    ) else {
+        return Ok(Redirect::to("/admin/forgottenpassword").into_response());
+    };
+
+    let input: AdminPasswordInput = request.parse().unwrap_or(AdminPasswordInput {
+        password: None,
+        password_confirmation: None,
+    });
+    let password = input.password.unwrap_or_default();
+    let confirmation = input.password_confirmation.unwrap_or_default();
+
+    if password.len() < 8 {
+        inertia::flash("error", "New password must be at least 8 characters.")?;
+        return Ok(Redirect::to("/admin/forgottenpassword/password/").into_response());
+    }
+    if password != confirmation {
+        inertia::flash("error", "Passwords do not match.")?;
+        return Ok(Redirect::to("/admin/forgottenpassword/password/").into_response());
+    }
+
+    let clear_flow_state = |session: &Session| {
+        let _ = session.pull::<String>(FORGOT_PENDING_TELEGRAM_ID);
+        let _ = session.pull::<String>(FORGOT_CONFIRMED_RESET_ID);
+        let _ = session.pull::<String>(FORGOT_CONFIRMED_USER_ID);
+    };
+
+    let (Ok(reset_id), Ok(user_id)) = (reset_id.parse::<i64>(), user_id.parse::<i64>()) else {
+        clear_flow_state(&session);
+        return invalid_reset();
+    };
+    let Some(mut entry) = AdminPasswordReset::find(reset_id).await? else {
+        clear_flow_state(&session);
+        return invalid_reset();
+    };
+    if entry.user_id != user_id || entry.used_at.is_some() || entry.expires_at <= now() {
+        clear_flow_state(&session);
+        return invalid_reset();
+    }
+    let Some(mut user) = User::find(user_id as u64).await? else {
+        clear_flow_state(&session);
+        return invalid_reset();
+    };
+
     update!(user {
         password: laravel::hash::make(&password).await?,
     })
@@ -303,13 +393,14 @@ pub async fn forgotten_reset(request: Request) -> laravel::Result<Response> {
     {
         other.delete().await?;
     }
-    for session in BotAdminSession::query()
+    for bot_session in BotAdminSession::query()
         .filter(BotAdminSession::user_id.eq(user_id))
         .get()
         .await?
     {
-        session.delete().await?;
+        bot_session.delete().await?;
     }
+    clear_flow_state(&session);
 
     inertia::flash("status", "Password updated — sign in with your new password.")?;
     Ok(Redirect::to("/admin/login/").into_response())

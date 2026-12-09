@@ -4,23 +4,25 @@ import { useState } from 'react';
 /** Forgotten password — the user's design (2026-12-09). This page is
  * deliberately NOT linked from the login page: admins save this URL
  * ahead of time (Dashboard → Security card) together with the
- * recovery Telegram ID stored on their account. Step 1 sends a
- * 6-digit code via the bot to that saved ID; step 2 sets the new
- * password. Responses are always generic — no account enumeration. */
+ * recovery Telegram ID stored on their account. The page identifies
+ * the account by that Telegram ID ONLY (user ruling 2026-12-09: no
+ * username/user-id entry — otherwise anyone could spray meaningless
+ * requests). This page both sends the 6-digit code (via the bot, to
+ * the saved ID) and confirms it; only a confirmed code leads to the
+ * password page, where the new password is set. Responses are always
+ * generic — no account enumeration. */
 export default function AdminForgottenPassword() {
     const page = usePage();
     const flash = page.flash as { status?: string; error?: string } | undefined;
-    const [username, setUsername] = useState('');
+    const [telegramId, setTelegramId] = useState('');
     const [code, setCode] = useState('');
-    const [password, setPassword] = useState('');
-    const [confirmation, setConfirmation] = useState('');
     const [processing, setProcessing] = useState(false);
 
     const requestCode = (event: React.FormEvent) => {
         event.preventDefault();
         router.post(
             '/admin/forgottenpassword',
-            { username },
+            { telegram_id: telegramId },
             {
                 onStart: () => setProcessing(true),
                 onFinish: () => setProcessing(false),
@@ -28,11 +30,11 @@ export default function AdminForgottenPassword() {
         );
     };
 
-    const resetPassword = (event: React.FormEvent) => {
+    const confirmCode = (event: React.FormEvent) => {
         event.preventDefault();
         router.post(
-            '/admin/forgottenpassword/reset/',
-            { username, code, password, password_confirmation: confirmation },
+            '/admin/forgottenpassword/confirm/',
+            { code },
             {
                 onStart: () => setProcessing(true),
                 onFinish: () => setProcessing(false),
@@ -48,24 +50,26 @@ export default function AdminForgottenPassword() {
                     Admin · <span>Forgotten password</span>
                 </h1>
                 <p className="adm-muted" style={{ marginBottom: '1.25rem' }}>
-                    Enter your admin username or user ID. If the account has a recovery Telegram ID saved, the bot will
-                    send a 6-digit reset code to it (valid for 10 minutes).
+                    Enter the Telegram ID you saved in Dashboard → Security. If it matches an admin account, the bot
+                    will send a 6-digit reset code to it (valid for 10 minutes). Confirm the code below to continue to
+                    the new-password page.
                 </p>
 
                 {flash?.status && <div className="adm-success">{flash.status}</div>}
                 {flash?.error && <div className="adm-error">{flash.error}</div>}
 
                 <form onSubmit={requestCode}>
-                    <label className="adm-label" htmlFor="forgotten-username">
-                        Username or user ID
+                    <label className="adm-label" htmlFor="forgotten-telegram-id">
+                        Telegram ID
                     </label>
                     <input
-                        id="forgotten-username"
+                        id="forgotten-telegram-id"
                         className="adm-input"
                         type="text"
-                        autoComplete="username"
-                        value={username}
-                        onChange={(event) => setUsername(event.target.value)}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={telegramId}
+                        onChange={(event) => setTelegramId(event.target.value)}
                         style={{ marginBottom: '1rem' }}
                     />
                     <button
@@ -80,7 +84,7 @@ export default function AdminForgottenPassword() {
 
                 <hr style={{ border: 'none', borderTop: '1px solid rgba(255,255,255,0.08)', margin: '1.5rem 0' }} />
 
-                <form onSubmit={resetPassword}>
+                <form onSubmit={confirmCode}>
                     <label className="adm-label" htmlFor="forgotten-code">
                         Reset code
                     </label>
@@ -94,40 +98,13 @@ export default function AdminForgottenPassword() {
                         onChange={(event) => setCode(event.target.value)}
                         style={{ marginBottom: '1rem' }}
                     />
-
-                    <label className="adm-label" htmlFor="forgotten-password">
-                        New password
-                    </label>
-                    <input
-                        id="forgotten-password"
-                        className="adm-input"
-                        type="password"
-                        autoComplete="new-password"
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                        style={{ marginBottom: '1rem' }}
-                    />
-
-                    <label className="adm-label" htmlFor="forgotten-confirmation">
-                        Confirm new password
-                    </label>
-                    <input
-                        id="forgotten-confirmation"
-                        className="adm-input"
-                        type="password"
-                        autoComplete="new-password"
-                        value={confirmation}
-                        onChange={(event) => setConfirmation(event.target.value)}
-                        style={{ marginBottom: '1.5rem' }}
-                    />
-
                     <button
                         type="submit"
                         className="adm-btn adm-btn-accent"
                         disabled={processing}
                         style={{ width: '100%' }}
                     >
-                        Set new password
+                        Confirm code
                     </button>
                 </form>
             </div>

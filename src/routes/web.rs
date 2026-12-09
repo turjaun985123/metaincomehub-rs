@@ -77,8 +77,12 @@ pub fn routes(route: &mut Router) {
         .post("/admin/forgottenpassword/", admin_auth::forgotten_request)
         .middleware(Throttle::per_minute(10).bucket("admin-forgotten"));
     route
-        .post("/admin/forgottenpassword/reset/", admin_auth::forgotten_reset)
-        .middleware(Throttle::per_minute(10).bucket("admin-forgotten-reset"));
+        .post("/admin/forgottenpassword/confirm/", admin_auth::forgotten_confirm)
+        .middleware(Throttle::per_minute(10).bucket("admin-forgotten-confirm"));
+    route.get("/admin/forgottenpassword/password/", admin_auth::forgotten_password_page);
+    route
+        .post("/admin/forgottenpassword/password/", admin_auth::forgotten_password_set)
+        .middleware(Throttle::per_minute(10).bucket("admin-forgotten-password"));
     route.post("/admin/security/recovery-telegram/", admin_auth::save_recovery_telegram);
 
     // Custom admin panel (is_admin-gated inside the handlers). The

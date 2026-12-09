@@ -551,6 +551,25 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   rejected, reuse rejected, non-admin / no-saved-ID / unknown
   username all generic with zero Telegram sends, Security-card save
   endpoint incl. non-numeric rejection and non-admin 403).
+  **Amendment 2026-12-09 (later the same day):** the user ruled the
+  recovery page works by **Telegram ID only** — "sudhu telegram id
+  dilei kaj korbe, na hole je kew sudhu sudhu request pathate
+  thakbe server problem hobe" (with a guessable username/user ID,
+  anyone could spray meaningless requests at the server). The lookup
+  now matches `users.recovery_telegram_id` + `is_admin` only;
+  username/email/DB-id inputs create nothing and send nothing. The
+  flow is also **two pages** (user: "ei page e code pathabe ebong
+  reset code confirm hole porer page e jabe"): page 1 sends the code
+  AND confirms it — a correct code stores the confirmed reset in the
+  session (code NOT yet burned) and redirects to page 2
+  (`/admin/forgottenpassword/password/`), which takes only the new
+  password + confirmation; submitting sets the password and only
+  then burns the code (expiry re-checked at that step). Page 2
+  without a confirmed session state bounces to page 1. Tests:
+  `tests/admin_forgot.rs` reworked to the ID-only two-page walk
+  (wrong code burns an attempt on page 1, password page requires
+  confirmation state, expiry enforced at both steps, username/user
+  ID trigger nothing).
 
 ## Upgrades
 

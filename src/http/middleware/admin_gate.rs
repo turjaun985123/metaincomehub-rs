@@ -26,11 +26,15 @@ pub const ADMIN_INTENDED: &str = "admin_intended";
 /// The forgotten-password paths are exempt in both spellings: the
 /// router is trailing-slash-insensitive, this comparison is not, and
 /// a locked-out admin may well type the link without the slash.
-const EXEMPT: [&str; 6] = [
+const EXEMPT: [&str; 10] = [
     "/admin/login/",
     "/admin/logout/",
     "/admin/forgottenpassword",
     "/admin/forgottenpassword/",
+    "/admin/forgottenpassword/confirm",
+    "/admin/forgottenpassword/confirm/",
+    "/admin/forgottenpassword/password",
+    "/admin/forgottenpassword/password/",
     "/admin/forgottenpassword/reset",
     "/admin/forgottenpassword/reset/",
 ];
