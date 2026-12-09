@@ -67,10 +67,7 @@ async fn start_registers_profile_and_linked_user(app: Application) {
 async fn start_with_payload_registers(app: Application) {
     let mut update = start_update(555002, "payload", "Pay");
     update["message"]["text"] = json!("/start ref123");
-    app.post("/coins/telegram/webhook/")
-        .json(update)
-        .await
-        .assert_ok();
+    app.post("/coins/telegram/webhook/").json(update).await.assert_ok();
     assert_eq!(profile_count().await, 1);
     assert_eq!(audience_ids().await, vec![555002]);
 }
@@ -170,10 +167,7 @@ async fn start_clears_bot_blocked_and_restores_audience(app: Application) {
 async fn non_start_text_does_not_register(app: Application) {
     let mut update = start_update(555006, "chatter", "Chat");
     update["message"]["text"] = json!("hello there");
-    app.post("/coins/telegram/webhook/")
-        .json(update)
-        .await
-        .assert_ok();
+    app.post("/coins/telegram/webhook/").json(update).await.assert_ok();
     assert_eq!(profile_count().await, 0);
 }
 
@@ -181,9 +175,6 @@ async fn non_start_text_does_not_register(app: Application) {
 async fn group_start_does_not_register(app: Application) {
     let mut update = start_update(555007, "groupie", "Group");
     update["message"]["chat"] = json!({ "id": -100123, "type": "group" });
-    app.post("/coins/telegram/webhook/")
-        .json(update)
-        .await
-        .assert_ok();
+    app.post("/coins/telegram/webhook/").json(update).await.assert_ok();
     assert_eq!(profile_count().await, 0);
 }

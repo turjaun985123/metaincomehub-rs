@@ -192,9 +192,7 @@ pub async fn get_or_create_telegram_user(data: &TelegramUserData) -> laravel::Re
 /// private-chat `/start` (optionally with a payload, e.g. `/start ref123`)
 /// registers, using the same upsert as tg-login. Returns the upsert result,
 /// or `None` when the message is not a registrable `/start`.
-pub async fn register_bot_start(
-    message: &serde_json::Value,
-) -> laravel::Result<Option<(User, TelegramProfile, bool)>> {
+pub async fn register_bot_start(message: &serde_json::Value) -> laravel::Result<Option<(User, TelegramProfile, bool)>> {
     if message["chat"]["type"].as_str() != Some("private") {
         return Ok(None);
     }
