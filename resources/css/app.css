@@ -3380,6 +3380,11 @@ body {
     text-transform: uppercase;
     color: var(--accent);
     white-space: nowrap;
+    /* Mobile bar carries brand + avatar + logout only: every page
+       already has its own H1, so the bar's section title is hidden
+       below 1024px (it truncated and collided with the avatar) and
+       restored in the desktop shell, which has the room. */
+    display: none;
 }
 .admin-appbar-actions {
     display: flex;
@@ -3414,6 +3419,8 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* Avatar alone on mobile; the name returns in the desktop shell. */
+    display: none;
 }
 .admin-icon-btn {
     display: flex;
@@ -3433,9 +3440,9 @@ body {
     border-color: var(--accent);
     color: var(--accent);
 }
-/* Small phones: the app-bar carries brand + section title + user +
-   logout on one line — drop the user name (the avatar initial stays)
-   and tighten the spacing so nothing is squeezed. */
+/* Small phones: tighten the app-bar spacing so brand + avatar +
+   logout sit comfortably on one line (the section title and the
+   user name are already hidden below 1024px, see above). */
 @media (max-width: 640px) {
     .admin-appbar-inner {
         gap: 0.5rem;
@@ -3449,9 +3456,6 @@ body {
     }
     .admin-appbar-actions {
         gap: 0.5rem;
-    }
-    .admin-appbar-name {
-        display: none;
     }
 }
 .admin-main {
@@ -3664,6 +3668,10 @@ body {
     }
     .admin-appbar-brandmark {
         display: none;
+    }
+    .admin-appbar-section,
+    .admin-appbar-name {
+        display: inline;
     }
     .admin-appbar-inner {
         max-width: none;

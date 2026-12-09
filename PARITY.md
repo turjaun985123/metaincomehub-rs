@@ -614,10 +614,17 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   below it on every admin page; the desktop shell keeps its
   in-flow sticky bar (now also solid) and needs no reservation.
   The public site's fixed header was checked and already reserves
-  its height (`pt-16` on the content wrapper) — unchanged. At
-  ≤640px the bar also drops the user name (avatar initial stays)
-  and tightens its spacing so brand + section title + user +
-  logout stop fighting for one line. (b) The Configs pill
+  its height (`pt-16` on the content wrapper) — unchanged. The
+  bar's contents were then redesigned outright (user's circled
+  Broadcast screenshot: "Ei sob conflict thik koro" — the section
+  title truncated to "BROADCA…" and collided with the avatar):
+  below 1024px the bar now carries ONLY the brand on the left and
+  avatar + logout on the right — the section title is removed from
+  the mobile bar entirely (every page already has its own H1) and
+  the user name is hidden (avatar initial alone); nothing in the
+  bar can truncate or overlap even at 320px. The desktop shell
+  keeps the title + user name in its top bar, where there is room,
+  and small-phone spacing is tightened (≤640px). (b) The Configs pill
   sub-navigation wrapped as ragged uneven pills; it is now the
   same uniform grid language (equal cells, 2 per row on phones,
   4 from 768px up, active pill filled mint). Broadcast's two-pill
