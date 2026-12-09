@@ -47,6 +47,13 @@ async fn profile_for(auth: &Auth<User>) -> laravel::Result<Option<TelegramProfil
 /// Blocks authenticated Telegram users whose `tg_web_check` cookie does not
 /// match the session token — the cookie can only be kept alive by JavaScript
 /// running inside the Telegram WebView (source docstring, middleware.py).
+///
+/// User rule (2026-12-09): without Telegram, EVERY public page shows
+/// Telegram Required. In the source every account was created by a
+/// Telegram login, so a session always had a profile; the user-ordered
+/// web admin login created profile-less sessions, which must therefore
+/// count as "no Telegram" here. Guests still pass through — the
+/// handlers' own auth sends them to /require-telegram/ as before.
 #[middleware]
 pub async fn telegram_check(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path().to_string();
@@ -54,9 +61,21 @@ pub async fn telegram_check(auth: Auth<User>, request: Request, next: Next) -> l
         return Ok(next.run(request).await);
     }
 
-    let Some(_profile) = profile_for(&auth).await? else {
+    let Some(user) = auth.user().await? else {
         return Ok(next.run(request).await);
     };
+    let profile = TelegramProfile::query()
+        .filter(TelegramProfile::user_id.eq(user.id as i64))
+        .first()
+        .await?;
+    if profile.is_none() {
+        tracing::warn!(
+            path,
+            user_id = user.id,
+            "TelegramCheck blocked profile-less session (no Telegram linked)"
+        );
+        return Ok(redirect_to("/require-telegram/"));
+    }
 
     let (session_token, cookie_token) = {
         let session = request.session()?;

@@ -241,11 +241,22 @@ live-only features surface, they get added to this list the same way.
 - [x] **Coin photos**: each coin card on the live site shows a distinct
   custom photo (Coinsta Coin logo, Top/Nitro follower images) in the
   card's icon slot, above the "Submit to Admin →" button; the zip has no
-  image field (generic fa-coins icon). Port: `coins.image_path` (new
-  forward migration 000004), upload/replace/remove from the admin panel
-  (`/admin/coins/`, sniffed image type, ≤ 5 MB port-chosen cap, public
-  disk `coins/` served at `/storage/coins/…`), list + detail render the
-  photo at the icon slot's size/radius, fa-coins fallback when unset.
+  image field (generic fa-coins icon). Port (mechanism corrected
+  2026-12-09 per user order — "eita upload hobe telegram er group 1 e
+  ebong database e file id save hobe"): upload/replace from the admin
+  panel (`/admin/coins/`, sniffed image type, ≤ 5 MB port-chosen cap)
+  sends the photo via the bot's `sendPhoto` to **Telegram Group 1**
+  (`TELEGRAM_GROUP_CHAT_ID`) and stores only the returned largest-size
+  `file_id` in `coins.image_file_id` (forward migration 000007). Cards
+  render it through the server-side proxy `GET /media/coins/{id}`
+  (getFile → stream bytes, `cache-control: public, max-age=3600`; the
+  bot token is never exposed), at the icon slot's size/radius, with the
+  fa-coins fallback when unset. A Telegram failure keeps the previous
+  photo state and flashes an error; remove clears the file_id (the
+  Group 1 message stays). This **supersedes the interim local-disk
+  implementation** (`coins.image_path`, migration 000004, public disk
+  `coins/` at `/storage/coins/…`), which is kept only as a fallback for
+  the one pre-existing local upload. Tests: `tests/coin_image.rs` (8).
 
 ## Gate & access rules (user order 2026-12-09 — "without telegram every page
 will show required telegram, and for admin panel no need telegram requirement")
@@ -269,7 +280,8 @@ the source views' `@login_required` map (`LOGIN_URL = '/require-telegram/'`).
 | 10 | Banned profile vs admin session | Ban gate skips `/admin/` — a banned profile cannot block the admin login | Identical; now test-proven (`gate_matrix.rs`) | ✅ match |
 | 11 | Telegram webhook | Public URL, no session (bot-server calls) | Public route, secret-header verified | ✅ match |
 | 12 | Work-method thumbnails | `thumbnail_proxy` has NO `@login_required` (public) | No auth extractor (public) | ✅ match (source behaviour kept) |
-| 13 | Signed-in user without a Telegram profile (e.g. web admin) on public pages | Both middlewares bind profile holders only → passes; views need only a session | Identical | ✅ match (documented nuance of the source design) |
+| 13 | Signed-in user without a Telegram profile (e.g. web admin) on public pages | Both middlewares bind profile holders only → passes; views need only a session | Identical | ⚠️ superseded by row 15 (user rule below) |
+| 15 | Profile-less authenticated session (web admin) on public pages | Case could not arise (every source account came from a Telegram login, so every session had a profile) | `telegram_check` now treats a session whose user has NO linked TelegramProfile as "no Telegram" → 302 `/require-telegram/`; profile holders keep the cookie logic; guests unchanged (handler auth); `/admin/*` and all skip-list exemptions untouched | ✅ per user rule 2026-12-09 ("without telegram every page will show required telegram"); test: `gate_matrix.rs` |
 | 14 | `/api/version` | — (no such URL) | Framework scaffold endpoint in the API group; exposes only the framework version string, no app data | ⚪ kept (scaffold) |
 
 Web admin login (row 8 fix, same wave): `GET /admin/login/` renders a login
@@ -287,23 +299,40 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
 
 ## User-ordered deviations from the source
 
-- **2026-12-09 — admin panel is a mobile-app shell, no site chrome**
-  (user order: "admin panel e footer header kono kichu lagbe na…
-  mobile apk jerokom sajano thake temon lagbe"). All `/admin/*` pages
-  now render inside a dedicated `AdminLayout`: a slim sticky top
-  app-bar (brand + section title, admin identity chip, logout), the
-  page content, and a fixed **bottom tab bar** (Home, Orders, Coins,
-  Broadcast, plus a "More" bottom sheet grouping Users, Instagram
-  Sessions, Submissions, and Configs · Links · Payments) with
-  safe-area padding and active-tab highlighting. The old pill
-  `AdminNav` and the public site `Layout` (`.nav-glass` navbar +
-  `.footer-glass` footer) no longer appear on admin pages; the public
-  site keeps the restored original header/footer untouched. Theme is
-  unchanged (dark #0a0e17, mint #00e68a, Space Grotesk/Outfit) — this is
-  a shell rearrangement only. The web login page stays a standalone
-  card, consistent with the shell. On desktop the tab bar's inner row
-  is centred at 620 px app width while pages keep their own content
-  max-width.
+- **2026-12-09 — admin panel: two responsive app shells, no site
+  chrome** (user orders: "admin panel e footer header kono kichu
+  lagbe na… mobile apk jerokom sajano thake temon lagbe", then
+  "duita design rakho — ekta mobile er jonno, ekta desktop er
+  jonno"). All `/admin/*` pages render inside a dedicated
+  `AdminLayout` with breakpoint-switched designs (CSS only, no
+  separate routes): **mobile (<1024px)** — slim sticky top app-bar
+  (brand + section title, admin identity chip, logout), page content,
+  and a fixed **bottom tab bar** (Dashboard, Orders, Coins, Broadcast,
+  plus a "More" bottom sheet grouping Users, Instagram, Submissions,
+  Configs) with safe-area padding and active-tab highlighting;
+  **desktop (≥1024px)** — a left **sidebar** with every section, a top
+  bar (section title, identity, logout), and a wide content area; no
+  bottom tab bar. The old pill `AdminNav` and the public site `Layout`
+  (`.nav-glass` navbar + `.footer-glass` footer) no longer appear on
+  admin pages; the public site keeps the restored original
+  header/footer untouched. Theme is unchanged (dark #0a0e17, mint
+  #00e68a, Space Grotesk/Outfit). The web login page stays a
+  standalone card. The Dashboard landing was polished within the same
+  design language: stat-card row (users, profiles, coins, pending /
+  approved orders, submissions, broadcast messages sent, banned), a
+  "Needs attention" quick-link row (pending orders, submissions, new
+  broadcast), and a recent-orders activity list — all from data the
+  handlers already expose (two cheap aggregates added: broadcasts-sent
+  sum and the five newest orders). "View public site" links (mobile
+  sheet + desktop sidebar) open in a **new tab**
+  (`target="_blank" rel="noopener noreferrer"`) so the panel is never
+  lost (user report 2026-12-09). The Users section gained the missing
+  **search** (user order: "user section e user search option nai"):
+  server-side `?q=` — partial, case-insensitive — over profile name,
+  Telegram username, telegram_id, and the linked account's name/email,
+  with 20-per-page pagination that preserves the query, a result count
+  and a "No users found for '<q>'" empty state, following the Orders
+  changelist's established pattern. Tests: `tests/admin_users.rs` (3).
 - **2026-12-09 — `/start` registers the sender's profile** (user order:
   "/start dilei profile save koro"). The source's webhook answered `/start`
   with only the welcome message; profiles were created solely by WebApp

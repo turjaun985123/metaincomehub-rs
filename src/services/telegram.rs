@@ -364,6 +364,44 @@ pub async fn send_excel_to_group(
         .await;
 }
 
+/// Send a photo to a chat and return the `file_id` of the LARGEST size
+/// Telegram stored (the `photo` array is ascending by size). Used for
+/// coin photos (user order 2026-12-09): the upload goes to Telegram
+/// Group 1 and only the file_id is persisted — no local copy is kept.
+/// `None` on any failure (unconfigured token, API error, empty result),
+/// so callers can keep the previous state untouched.
+pub async fn send_photo(
+    bot_token: &str,
+    chat_id: &str,
+    bytes: Vec<u8>,
+    file_name: &str,
+    mime: &str,
+) -> laravel::Result<Option<String>> {
+    if bot_token.is_empty() || chat_id.is_empty() {
+        return Ok(None);
+    }
+    let url = format!("https://api.telegram.org/bot{bot_token}/sendPhoto");
+    let response = client::post(&url)
+        .form([("chat_id", chat_id.to_string())])
+        .attach(
+            "photo",
+            client::Attachment::from_data(bytes, file_name.to_string()).mime(mime),
+        )
+        .await?;
+    if !response.successful() {
+        return Ok(None);
+    }
+    let body: serde_json::Value = response.json()?;
+    if body["ok"].as_bool() != Some(true) {
+        return Ok(None);
+    }
+    Ok(body["result"]["photo"]
+        .as_array()
+        .and_then(|sizes| sizes.last())
+        .and_then(|largest| largest["file_id"].as_str())
+        .map(str::to_string))
+}
+
 /// Load an order's relations and send the buyer their status
 /// notification (source `send_order_status_notification(order)` as used
 /// by the admin quick-action and bulk actions).

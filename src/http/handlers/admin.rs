@@ -11,9 +11,10 @@ use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::config::services::Telegram;
 use crate::jobs::send_broadcast::SendBroadcast;
 use crate::models::{Broadcast, BroadcastDelivery, Coin, TelegramProfile, User};
-use crate::services::broadcast;
+use crate::services::{broadcast, telegram};
 
 /// Coin photos: images only, at most 5 MB (port-chosen cap, PARITY.md).
 const COIN_IMAGE_MAX_SIZE: u64 = 5 * 1024 * 1024;
@@ -44,7 +45,7 @@ pub async fn coins_index(user: Authenticated<User>) -> laravel::Result<Page> {
             id: coin.id,
             name: coin.name.clone(),
             is_active: coin.is_active,
-            image_url: coin.image_path.as_ref().map(|path| format!("/storage/{path}")),
+            image_url: coin.image_url(),
         })
         .collect();
     Ok(inertia::render("Admin/Coins", props! { coins }))
@@ -61,10 +62,14 @@ fn back_to_coins(message: &str) -> laravel::Result<Response> {
     Ok(Redirect::to("/admin/coins/").into_response())
 }
 
-/// Upload/replace a coin's photo (validated: sniffed image type, ≤ 5 MB;
-/// stored on the public disk under `coins/`, served at `/storage/coins/…`).
+/// Upload/replace a coin's photo (validated: sniffed image type, ≤ 5 MB).
+/// Per user order 2026-12-09 the photo is NOT stored on local disk: the
+/// bot sends it to Telegram Group 1 (`TELEGRAM_GROUP_CHAT_ID`) and only
+/// the returned `file_id` (largest size) is saved in `image_file_id`.
+/// On any Telegram failure the coin's previous photo state is untouched.
 pub async fn coin_image_store(
     user: Authenticated<User>,
+    telegram_config: Section<Telegram>,
     Params(id): Params<i64>,
     laravel::validation::Valid(input): laravel::validation::Valid<CoinImageInput>,
 ) -> laravel::Result<Response> {
@@ -82,14 +87,29 @@ pub async fn coin_image_store(
         return back_to_coins("Coin photo must be under 5 MB.");
     }
 
-    let stored = file.store("coins").disk("public").await?;
-    if let Some(old) = coin.image_path.clone()
-        && old != stored
-    {
+    let Some(group_chat_id) = telegram_config.group_chat_id.as_deref().filter(|g| !g.is_empty()) else {
+        return back_to_coins("Photo could not be uploaded to Telegram — the bot is not configured for Group 1.");
+    };
+    let bytes = file.bytes().await?;
+    let file_name = if file.client_name().is_empty() {
+        format!("coin-{}.{}", coin.id, file.extension().unwrap_or("jpg"))
+    } else {
+        file.client_name().to_string()
+    };
+    let mime = file.content_type().unwrap_or("image/jpeg").to_string();
+    let file_id = telegram::send_photo(telegram_config.bot_token(), group_chat_id, bytes, &file_name, &mime).await?;
+    let Some(file_id) = file_id else {
+        return back_to_coins("Photo could not be uploaded to Telegram — please try again.");
+    };
+
+    // A replaced legacy local upload is cleaned up; the Group 1 message
+    // carrying any previous Telegram photo simply stays in the group.
+    if let Some(old) = coin.image_path.clone() {
         let _ = laravel::storage::disk("public")?.delete(&old).await;
     }
     update!(coin {
-        image_path: Some(stored),
+        image_file_id: Some(file_id),
+        image_path: None::<String>,
     })
     .await?;
 
@@ -97,7 +117,9 @@ pub async fn coin_image_store(
     Ok(Redirect::to("/admin/coins/").into_response())
 }
 
-/// Remove a coin's photo (falls back to the fa-coins icon).
+/// Remove a coin's photo (falls back to the fa-coins icon). Clears the
+/// Telegram `file_id` and any legacy local file; the message already
+/// posted in Group 1 is left as-is.
 pub async fn coin_image_remove(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     require_admin(&user)?;
     let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
@@ -105,6 +127,7 @@ pub async fn coin_image_remove(user: Authenticated<User>, Params(id): Params<i64
         let _ = laravel::storage::disk("public")?.delete(&old).await;
     }
     update!(coin {
+        image_file_id: None::<String>,
         image_path: None::<String>,
     })
     .await?;
@@ -244,7 +267,7 @@ pub async fn coin_json(user: Authenticated<User>, Params(id): Params<i64>) -> la
         json!({
             "id": coin.id,
             "name": coin.name,
-            "image_url": coin.image_path.as_ref().map(|path| format!("/storage/{path}")),
+            "image_url": coin.image_url(),
         })
         .to_string(),
     )
@@ -272,8 +295,28 @@ pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
             .count().await?,
         "submissions": crate::models::Submission::query().count().await?,
         "broadcasts": Broadcast::query().count().await?,
+        "broadcasts_sent": Broadcast::query()
+            .get()
+            .await?
+            .iter()
+            .map(|b| b.sent_count)
+            .sum::<i64>(),
     });
-    Ok(inertia::render("Admin/Dashboard", props! { stats }))
+    // Recent activity: the five newest orders, rendered with the same
+    // view as the Orders changelist (data already exposed there).
+    let recent = crate::models::Order::query()
+        .order_by(crate::models::Order::id.desc())
+        .limit(5)
+        .get()
+        .await?;
+    let mut recent_orders = Vec::with_capacity(recent.len());
+    for order in &recent {
+        recent_orders.push(order_view(order).await);
+    }
+    Ok(inertia::render(
+        "Admin/Dashboard",
+        props! { stats, recent_orders },
+    ))
 }
 
 // ── Orders ───────────────────────────────────────────────────────────

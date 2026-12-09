@@ -45,6 +45,11 @@ pub fn routes(route: &mut Router) {
     route.post("/payments/api/methods/batch-delete/", payments::api_batch_delete);
     route.get("/payments/api/used-methods/", payments::api_used_methods);
 
+    // Coin photos live on Telegram (file_id); the proxy streams the
+    // bytes without exposing the bot token. `/media/` is in both gate
+    // skip lists, like the source's media handling.
+    route.get("/media/coins/{id}", coins::coin_photo_proxy);
+
     route.get("/all-links/", links::index);
     route.get("/all-links/work-methods/", links::work_methods);
     route.get("/all-links/work-methods/{id}/thumbnail/", links::thumbnail_proxy);

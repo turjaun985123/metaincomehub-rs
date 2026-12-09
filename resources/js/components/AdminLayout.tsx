@@ -11,29 +11,28 @@ interface SharedProps {
     [key: string]: unknown;
 }
 
-interface TabItem {
+interface NavItem {
     href: string;
     label: string;
     icon: string;
 }
 
-/** Primary bottom-tab sections (mobile-app shell). */
-const TABS: TabItem[] = [
-    { href: '/admin/', label: 'Home', icon: 'fa-solid fa-gauge-high' },
+/** Every admin section, in order. The desktop sidebar shows all of
+ * them; the mobile tab bar shows the first four plus a "More" sheet
+ * with the rest. */
+const NAV: NavItem[] = [
+    { href: '/admin/', label: 'Dashboard', icon: 'fa-solid fa-gauge-high' },
     { href: '/admin/orders/', label: 'Orders', icon: 'fa-solid fa-receipt' },
     { href: '/admin/coins/', label: 'Coins', icon: 'fa-solid fa-coins' },
     { href: '/admin/broadcast/', label: 'Broadcast', icon: 'fa-solid fa-tower-broadcast' },
+    { href: '/admin/users/', label: 'Users', icon: 'fa-solid fa-users' },
+    { href: '/admin/sessions/', label: 'Instagram', icon: 'fa-brands fa-instagram' },
+    { href: '/admin/submissions/', label: 'Submissions', icon: 'fa-solid fa-file-arrow-up' },
+    { href: '/admin/configs/', label: 'Configs', icon: 'fa-solid fa-sliders' },
 ];
 
-/** Remaining sections, grouped under the "More" bottom sheet. Instagram
- * work (sessions + submissions) and the links/payments settings live
- * here alongside Users and Configs. */
-const MORE_LINKS: TabItem[] = [
-    { href: '/admin/users/', label: 'Users', icon: 'fa-solid fa-users' },
-    { href: '/admin/sessions/', label: 'Instagram Sessions', icon: 'fa-brands fa-instagram' },
-    { href: '/admin/submissions/', label: 'Submissions', icon: 'fa-solid fa-file-arrow-up' },
-    { href: '/admin/configs/', label: 'Configs · Links · Payments', icon: 'fa-solid fa-sliders' },
-];
+const TABS: NavItem[] = NAV.slice(0, 4);
+const MORE_LINKS: NavItem[] = NAV.slice(4);
 
 const TITLES: Record<string, string> = {
     '/admin/': 'Dashboard',
@@ -47,11 +46,14 @@ const TITLES: Record<string, string> = {
 };
 
 /**
- * Admin app shell — the custom admin panel is a self-contained mobile-app
- * style surface (user order 2026-12-09): slim top app-bar, content, and a
- * bottom tab bar. It deliberately renders NONE of the public site chrome
- * (no .nav-glass navbar, no .footer-glass footer); the public Layout is
- * untouched. Theme tokens are the project's own (dark surfaces, mint
+ * Admin shells — TWO responsive designs, one component (user order
+ * 2026-12-09): below 1024px the panel is a mobile-app surface (slim top
+ * app-bar + bottom tab bar + "More" sheet); at 1024px and up it becomes
+ * a desktop admin (left sidebar with every section, top bar, wide
+ * content). Switching is pure CSS breakpoints — no separate routes.
+ * Neither shell renders the public site chrome (no .nav-glass navbar,
+ * no .footer-glass footer); the public Layout is untouched. Theme
+ * tokens are the project's own (dark #0a0e17 surfaces, mint #00e68a
  * accent, Space Grotesk/Outfit).
  */
 export default function AdminLayout({ current, children }: { current: string; children: ReactNode }) {
@@ -76,45 +78,93 @@ export default function AdminLayout({ current, children }: { current: string; ch
         };
     }, [moreOpen]);
 
+    const brand = (
+        <span className="flex items-baseline gap-0.5">
+            <span className="logo-text font-display text-base font-extrabold tracking-tight">MetaIncomeHub</span>
+            <span className="logo-dot" />
+        </span>
+    );
+
+    const userChip = admin_user && (
+        <span className="admin-appbar-user" title={admin_user.email}>
+            <span className="admin-appbar-avatar">{initial}</span>
+            <span className="admin-appbar-name">{admin_user.name}</span>
+        </span>
+    );
+
+    const logoutButton = (
+        <Link
+            href="/admin/logout/"
+            method="post"
+            as="button"
+            className="admin-icon-btn"
+            aria-label="Log out"
+            title="Log out"
+        >
+            <i className="fa-solid fa-right-from-bracket" />
+        </Link>
+    );
+
     return (
         <div className="admin-app">
-            {/* Top app-bar */}
-            <header className="admin-appbar">
-                <div className="admin-appbar-inner">
-                    <div className="admin-appbar-brand">
-                        <span className="flex items-baseline gap-0.5">
-                            <span className="logo-text font-display text-base font-extrabold tracking-tight">
-                                MetaIncomeHub
-                            </span>
-                            <span className="logo-dot" />
-                        </span>
-                        <span className="admin-appbar-section">{title}</span>
-                    </div>
-                    <div className="admin-appbar-actions">
-                        {admin_user && (
-                            <span className="admin-appbar-user" title={admin_user.email}>
-                                <span className="admin-appbar-avatar">{initial}</span>
-                                <span className="admin-appbar-name">{admin_user.name}</span>
-                            </span>
-                        )}
-                        <Link
-                            href="/admin/logout/"
-                            method="post"
-                            as="button"
-                            className="admin-icon-btn"
-                            aria-label="Log out"
-                            title="Log out"
-                        >
-                            <i className="fa-solid fa-right-from-bracket" />
-                        </Link>
-                    </div>
+            {/* Desktop sidebar (≥1024px; hidden on mobile) */}
+            <aside className="admin-sidebar">
+                <div className="admin-sidebar-brand">
+                    {brand}
+                    <span className="admin-appbar-section">Admin Panel</span>
                 </div>
-            </header>
+                <nav className="admin-sidebar-nav" aria-label="Admin sections">
+                    {NAV.map((item) => (
+                        <Link
+                            key={item.href}
+                            href={item.href}
+                            className={`admin-side-link${current === item.href ? ' active' : ''}`}
+                        >
+                            <i className={item.icon} />
+                            {item.label}
+                        </Link>
+                    ))}
+                </nav>
+                <Link
+                    href="/"
+                    className="admin-side-link"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ marginBottom: '0.75rem' }}
+                >
+                    <i className="fa-solid fa-globe" />
+                    View public site
+                    <i
+                        className="fa-solid fa-arrow-up-right-from-square"
+                        style={{ marginLeft: 'auto', fontSize: '0.7rem', color: 'var(--muted)' }}
+                    />
+                </Link>
+                <div className="admin-sidebar-foot">
+                    {userChip}
+                    {logoutButton}
+                </div>
+            </aside>
 
-            {/* Content */}
-            <main className="admin-main">{children}</main>
+            <div className="admin-shell-main">
+                {/* Top bar (both shells) */}
+                <header className="admin-appbar">
+                    <div className="admin-appbar-inner">
+                        <div className="admin-appbar-brand">
+                            <span className="admin-appbar-brandmark">{brand}</span>
+                            <span className="admin-appbar-section">{title}</span>
+                        </div>
+                        <div className="admin-appbar-actions">
+                            {userChip}
+                            {logoutButton}
+                        </div>
+                    </div>
+                </header>
 
-            {/* More sheet (sections that don't fit the tab bar) */}
+                {/* Content */}
+                <main className="admin-main">{children}</main>
+            </div>
+
+            {/* More sheet — mobile only (sections that don't fit the tab bar) */}
             {moreOpen && (
                 <>
                     <div className="admin-sheet-overlay" onClick={() => setMoreOpen(false)} aria-hidden="true" />
@@ -132,16 +182,22 @@ export default function AdminLayout({ current, children }: { current: string; ch
                                 <i className="fa-solid fa-chevron-right admin-sheet-chevron" />
                             </Link>
                         ))}
-                        <Link href="/" className="admin-sheet-link" onClick={() => setMoreOpen(false)}>
+                        <Link
+                            href="/"
+                            className="admin-sheet-link"
+                            onClick={() => setMoreOpen(false)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
                             <i className="fa-solid fa-globe" />
                             View public site
-                            <i className="fa-solid fa-chevron-right admin-sheet-chevron" />
+                            <i className="fa-solid fa-arrow-up-right-from-square admin-sheet-chevron" />
                         </Link>
                     </div>
                 </>
             )}
 
-            {/* Bottom tab bar */}
+            {/* Bottom tab bar — mobile only (hidden ≥1024px) */}
             <nav className="admin-tabbar" aria-label="Admin sections">
                 <div className="admin-tabbar-inner">
                     {TABS.map((item) => (

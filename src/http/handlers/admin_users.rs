@@ -30,14 +30,51 @@ struct ProfileAdminView {
     joined: String,
 }
 
-pub async fn users_index(user: Authenticated<User>) -> laravel::Result<Page> {
+#[laravel::query]
+pub struct UsersQuery {
+    pub q: Option<String>,
+    pub page: Option<i64>,
+}
+
+/// Users list with server-side search (user order 2026-12-09: "user
+/// section e user search option nai"). `?q=` matches — partial,
+/// case-insensitive — the profile's name, Telegram username,
+/// telegram_id, and the linked account's name/email; `?page=` paginates
+/// (20 per page) and the query is preserved across pages, following the
+/// Orders changelist's established pattern.
+pub async fn users_index(user: Authenticated<User>, Query(query): Query<UsersQuery>) -> laravel::Result<Page> {
     require_admin(&user)?;
     let now: Timestamp = laravel::now().into();
-    let profiles = TelegramProfile::query()
+    let page = query.page.unwrap_or(1).max(1);
+    let per_page: i64 = 20;
+
+    let mut profiles = TelegramProfile::query()
         .order_by(TelegramProfile::id.desc())
-        .limit(200)
         .get()
         .await?;
+    if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let needle = q.to_lowercase();
+        let users = User::query().get().await?;
+        let users_by_id: std::collections::HashMap<i64, &User> =
+            users.iter().map(|u| (u.id as i64, u)).collect();
+        profiles.retain(|profile| {
+            profile.username.to_lowercase().contains(&needle)
+                || profile.first_name.to_lowercase().contains(&needle)
+                || profile.last_name.to_lowercase().contains(&needle)
+                || profile.telegram_id.to_string().contains(&needle)
+                || users_by_id.get(&profile.user_id).is_some_and(|u| {
+                    u.name.to_lowercase().contains(&needle) || u.email.to_lowercase().contains(&needle)
+                })
+        });
+    }
+    let total = profiles.len() as i64;
+    let pages = (total + per_page - 1) / per_page.max(1);
+    let profiles: Vec<_> = profiles
+        .into_iter()
+        .skip(((page - 1) * per_page) as usize)
+        .take(per_page as usize)
+        .collect();
+
     let mut views = Vec::with_capacity(profiles.len());
     for profile in &profiles {
         let order_count = Order::query()
@@ -63,7 +100,16 @@ pub async fn users_index(user: Authenticated<User>) -> laravel::Result<Page> {
             joined: crate::services::telegram::fmt_timestamp(&profile.created_at, "%b %d, %Y %H:%M"),
         });
     }
-    Ok(inertia::render("Admin/Users", props! { profiles => views }))
+    Ok(inertia::render(
+        "Admin/Users",
+        props! {
+            profiles => views,
+            total,
+            page,
+            pages,
+            q => query.q.unwrap_or_default(),
+        },
+    ))
 }
 
 fn body_json(request: &Request) -> Option<serde_json::Value> {

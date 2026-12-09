@@ -32,9 +32,25 @@ const ACTIONS: Array<[string, string]> = [
     ['suspend_7d', 'Suspend 7 days'],
 ];
 
-export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
+interface Props {
+    profiles: ProfileItem[];
+    total: number;
+    page: number;
+    pages: number;
+    q: string;
+}
+
+export default function AdminUsers({ profiles, total, page, pages, q }: Props) {
     const [selected, setSelected] = useState<number[]>([]);
     const [busy, setBusy] = useState(false);
+    const [search, setSearch] = useState(q);
+
+    const goto = (next: number) => {
+        const params = new URLSearchParams();
+        if (search.trim()) params.set('q', search.trim());
+        params.set('page', String(next));
+        router.get(`/admin/users/?${params.toString()}`);
+    };
 
     const toggle = (id: number) =>
         setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -64,6 +80,44 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
                 <h1 className="adm-title">
                     Admin · <span>Users</span>
                 </h1>
+
+                <form
+                    style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '1rem' }}
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        goto(1);
+                    }}
+                >
+                    <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search name, @username, Telegram ID or email"
+                        className="adm-input"
+                        style={{ flex: 1, padding: '0.55rem 0.85rem', fontSize: '0.9rem' }}
+                    />
+                    <button type="submit" className="adm-btn adm-btn-accent" style={{ padding: '0.55rem 1.1rem' }}>
+                        <i className="fa-solid fa-magnifying-glass" /> Search
+                    </button>
+                    {q && (
+                        <button
+                            type="button"
+                            className="adm-btn"
+                            style={{ padding: '0.55rem 1rem' }}
+                            onClick={() => {
+                                setSearch('');
+                                router.get('/admin/users/');
+                            }}
+                        >
+                            Clear
+                        </button>
+                    )}
+                </form>
+
+                {q && (
+                    <p className="adm-muted" style={{ marginBottom: '1rem' }}>
+                        {total} {total === 1 ? 'user' : 'users'} found for ‘{q}’
+                    </p>
+                )}
 
                 {selected.length > 0 && (
                     <div
@@ -129,10 +183,38 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
                     ))}
                     {profiles.length === 0 && (
                         <p className="adm-muted" style={{ padding: '1.5rem 0', textAlign: 'center' }}>
-                            No profiles yet.
+                            {q ? <>No users found for ‘{q}’.</> : 'No profiles yet.'}
                         </p>
                     )}
                 </div>
+
+                {total > 0 && (
+                    <div className="mt-5 flex items-center justify-between text-sm" style={{ color: 'var(--muted)' }}>
+                        <span>
+                            {total} users · page {page} of {Math.max(pages, 1)}
+                        </span>
+                        <span className="flex gap-2">
+                            <button
+                                type="button"
+                                disabled={page <= 1}
+                                onClick={() => goto(page - 1)}
+                                className="adm-btn"
+                                style={{ opacity: page <= 1 ? 0.4 : 1, padding: '0.4rem 0.9rem' }}
+                            >
+                                ← Prev
+                            </button>
+                            <button
+                                type="button"
+                                disabled={page >= pages}
+                                onClick={() => goto(page + 1)}
+                                className="adm-btn"
+                                style={{ opacity: page >= pages ? 0.4 : 1, padding: '0.4rem 0.9rem' }}
+                            >
+                                Next →
+                            </button>
+                        </span>
+                    </div>
+                )}
             </div>
         </AdminLayout>
     );

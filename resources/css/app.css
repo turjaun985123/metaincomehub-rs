@@ -3542,6 +3542,110 @@ body {
     color: var(--muted);
 }
 
+/* Desktop shell (≥1024px): left sidebar + top bar + wide content; the
+   mobile bottom tab bar and sheet are hidden. Below 1024px the sidebar
+   is hidden and the tab bar rules above apply — one component, two
+   designs, switched purely by breakpoint. */
+.admin-sidebar {
+    display: none;
+}
+.admin-shell-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+}
+.admin-side-link {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: 12px;
+    color: var(--fg);
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition:
+        background 0.2s,
+        color 0.2s;
+}
+.admin-side-link > i:first-child {
+    width: 1.25rem;
+    text-align: center;
+    color: var(--muted);
+    transition: color 0.2s;
+}
+.admin-side-link:hover {
+    background: rgba(255, 255, 255, 0.04);
+}
+.admin-side-link.active {
+    background: var(--accent-dim);
+    color: var(--accent);
+}
+.admin-side-link.active > i:first-child {
+    color: var(--accent);
+}
+@media (min-width: 1024px) {
+    .admin-app {
+        flex-direction: row;
+        align-items: stretch;
+    }
+    .admin-sidebar {
+        display: flex;
+        flex-direction: column;
+        width: 264px;
+        flex-shrink: 0;
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        height: 100dvh;
+        background: #0f1520;
+        border-right: 1px solid var(--border);
+        padding: 1.25rem 1rem calc(1.25rem + env(safe-area-inset-bottom));
+    }
+    .admin-sidebar-brand {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+        padding: 0 0.5rem 1.25rem;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 1rem;
+    }
+    .admin-sidebar-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        flex: 1;
+        overflow-y: auto;
+    }
+    .admin-sidebar-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        border-top: 1px solid var(--border);
+        padding-top: 1rem;
+    }
+    .admin-appbar-brandmark {
+        display: none;
+    }
+    .admin-appbar-inner {
+        max-width: none;
+        padding: 0 2rem;
+    }
+    .admin-main {
+        /* No tab bar on desktop — just breathing room. */
+        padding-bottom: 2rem;
+    }
+    .admin-tabbar,
+    .admin-sheet,
+    .admin-sheet-overlay {
+        display: none;
+    }
+}
+
 .adm-title {
     font-family: 'Outfit', sans-serif;
     font-size: 1.5rem;

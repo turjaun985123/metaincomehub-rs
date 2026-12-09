@@ -16,9 +16,15 @@ pub struct Coin {
     pub require_sender_token: bool,
     #[default]
     pub sender_token_label: String,
-    /// Live-only feature: custom coin photo (public-disk path), uploaded
-    /// from the admin panel. `None` → the fa-coins icon is shown.
+    /// Legacy local-disk photo path (interim implementation, superseded
+    /// by `image_file_id`). Kept as a fallback for the one pre-existing
+    /// local upload. `None` → the fa-coins icon is shown.
     pub image_path: Option<String>,
+    /// Telegram `file_id` of the coin photo (user order 2026-12-09):
+    /// uploads are sent by the bot to Telegram Group 1 and only the
+    /// file_id is stored; the bytes are streamed back through the
+    /// `/media/coins/{id}` proxy so the bot token is never exposed.
+    pub image_file_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -28,6 +34,18 @@ pub struct Coin {
     pub receiver_accounts: HasMany<ReceiverAccount>,
     #[has_many]
     pub orders: HasMany<Order>,
+}
+
+impl Coin {
+    /// Public URL of the coin's photo, in priority order: the Telegram
+    /// `file_id` (streamed through the media proxy), then a legacy
+    /// local-disk upload, else `None` (the fa-coins icon is shown).
+    pub fn image_url(&self) -> Option<String> {
+        if self.image_file_id.as_deref().is_some_and(|id| !id.is_empty()) {
+            return Some(format!("/media/coins/{}", self.id));
+        }
+        self.image_path.as_ref().map(|path| format!("/storage/{path}"))
+    }
 }
 
 #[model]

@@ -69,7 +69,8 @@ struct CoinView {
     description: String,
     require_sender_token: bool,
     sender_token_label: String,
-    /// Live-only feature: `/storage/...` URL of the custom coin photo.
+    /// Live-only feature: URL of the custom coin photo (Telegram media
+    /// proxy, or a legacy `/storage/...` local upload).
     image_url: Option<String>,
     tiers: Vec<TierView>,
     receiver_accounts: Vec<ReceiverView>,
@@ -93,7 +94,7 @@ async fn coin_views(coins: &[Coin]) -> laravel::Result<Vec<CoinView>> {
             description: coin.description.clone(),
             require_sender_token: coin.require_sender_token,
             sender_token_label: coin.sender_token_label.clone(),
-            image_url: coin.image_path.as_ref().map(|path| format!("/storage/{path}")),
+            image_url: coin.image_url(),
             tiers: tiers.iter().map(TierView::from).collect(),
             receiver_accounts: receivers
                 .iter()
@@ -609,6 +610,36 @@ pub async fn screenshot_proxy(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     Ok(Response::new(bytes).with_header("content-type", content_type))
+}
+
+/// Coin photo proxy (user order 2026-12-09): coin photos live on
+/// Telegram (the bot posted them to Group 1; only the `file_id` is
+/// stored), so the bytes are streamed through the server — the bot
+/// token and the `api.telegram.org/file/bot…` URL are never exposed to
+/// the browser. Public like the source's thumbnail proxy (img tags).
+/// Legacy local uploads never reach this route (their `image_url`
+/// points at `/storage/…` directly).
+pub async fn coin_photo_proxy(
+    telegram_config: Section<Telegram>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let Some(file_id) = coin.image_file_id.as_deref().filter(|f| !f.is_empty()) else {
+        return Err(laravel::abort(404));
+    };
+    let bot_token = telegram_config.bot_token();
+    if bot_token.is_empty() {
+        return Err(laravel::abort(404));
+    }
+    let file_path = telegram::get_file_path(bot_token, file_id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let (bytes, content_type) = telegram::download_file(bot_token, &file_path)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(Response::new(bytes)
+        .with_header("content-type", content_type)
+        .with_header("cache-control", "public, max-age=3600"))
 }
 
 /// Source `telegram_webhook` (CSRF-exempt): secret-header verify, /start on

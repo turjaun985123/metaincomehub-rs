@@ -159,6 +159,39 @@ async fn banned_profile_does_not_block_the_admin_panel(app: Application) {
 }
 
 #[laravel::test]
+async fn profile_less_admin_session_is_gated_on_public_pages_but_not_the_panel(app: Application) {
+    // User rule 2026-12-09 ("without telegram every page will show
+    // required telegram"): the web admin login creates a session whose
+    // account has NO Telegram profile. On public pages that counts as
+    // "no Telegram" — the full site must NOT open — while /admin/ keeps
+    // working on the admin session alone.
+    let admin = create!(User {
+        name: "boss2",
+        email: "boss2@telegram.local",
+        password: "correct-horse",
+        is_admin: true,
+    })
+    .await
+    .expect("admin");
+
+    let login = app
+        .post("/admin/login/")
+        .form([("username", "boss2"), ("password", "correct-horse")])
+        .await;
+    login.assert_redirect_to("/admin/").assert_authenticated_as(&admin);
+
+    app.get("/")
+        .with_cookies_from(&login)
+        .await
+        .assert_redirect_to("/require-telegram/");
+    app.get("/coins/")
+        .with_cookies_from(&login)
+        .await
+        .assert_redirect_to("/require-telegram/");
+    app.get("/admin/").with_cookies_from(&login).await.assert_ok();
+}
+
+#[laravel::test]
 async fn storage_paths_skip_the_telegram_gate(app: Application) {
     // Source: /media/ is in both middlewares' skip lists; uploaded files
     // live under /storage/ in the RS port. Even with a stale WebView
