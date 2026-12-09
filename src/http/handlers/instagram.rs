@@ -275,8 +275,11 @@ pub async fn submit_store(
     user: Authenticated<User>,
     telegram_config: Section<Telegram>,
     Params(id): Params<i64>,
-    laravel::validation::Valid(input): laravel::validation::Valid<SubmitInput>,
+    input: laravel::validation::ValidRequest<SubmitInput>,
 ) -> laravel::Result<Page> {
+    let (input, request) = input.into_parts();
+    // Source stores REMOTE_ADDR on the submission (views.py: `ip_address`).
+    let client_ip = request.ip().to_string();
     let ctx = match submit_context(id).await? {
         Ok(ctx) => ctx,
         Err(closed) => return Ok(closed),
@@ -420,7 +423,7 @@ pub async fn submit_store(
         id_count: 0,
         uploaded_file_name: file_name.clone(),
         submitted_at: laravel::now(),
-        ip_address: None::<String>,
+        ip_address: Some(client_ip),
     })
     .await?;
 

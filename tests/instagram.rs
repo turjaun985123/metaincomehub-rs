@@ -122,6 +122,7 @@ async fn submit_dedups_and_links_payments(app: Application) {
     let bytes = xlsx_bytes(&[&["alice", "l1"], &["bob", "l2"], &["ALICE", "l3"]]);
     app.post(format!("/instagram-work/submit/{}/", session.id))
         .acting_as(&user)
+        .with_ip([203, 0, 113, 7])
         .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
         .cookie("tg_web_check", "gate-token")
         .attach(
@@ -137,6 +138,8 @@ async fn submit_dedups_and_links_payments(app: Application) {
     assert_eq!(submission.id_count, 2);
     assert_eq!(submission.telegram_username, "@worker");
     assert_eq!(submission.uploaded_file_name, "work.xlsx");
+    // The source stores REMOTE_ADDR on the submission; so does the port.
+    assert_eq!(submission.ip_address.as_deref(), Some("203.0.113.7"));
 
     let lines = SubmissionLine::query()
         .filter(SubmissionLine::submission_id.eq(submission.id))
@@ -186,6 +189,7 @@ async fn submit_dedups_and_links_payments(app: Application) {
         .expect("submissions");
     assert_eq!(submissions.len(), 2);
     assert_eq!(submissions[1].id_count, 0);
+    assert_eq!(submissions[1].ip_address.as_deref(), Some("127.0.0.1"));
     let second_payments = SubmissionPayment::query()
         .filter(SubmissionPayment::submission_id.eq(submissions[1].id))
         .count()
