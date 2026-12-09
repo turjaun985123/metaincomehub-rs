@@ -53,7 +53,10 @@ async fn each_group_page_renders_only_its_own_forms(app: Application) {
         .equals("group", "gate")
         .has("required_config")
         .missing("start_message")
-        .missing("social_links");
+        .missing("apk_links");
+    // Note: `social_links` is a globally shared Inertia prop (public
+    // footer data), so it is present on every page by design and is not
+    // part of the group-isolation assertions.
 
     app.get("/admin/configs/about/")
         .acting_as(&admin)
