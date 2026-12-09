@@ -964,6 +964,66 @@ pub async fn coin_toggle_hidden(user: Authenticated<User>, Params(id): Params<i6
     Ok(admin_json(200, json!({ "ok": true, "value": value })))
 }
 
+/// List-page reorder (user order 2026-12-09): POST JSON
+/// `{coin_ids: [...]}` carrying the VISIBLE coins in their new order.
+/// The submitted sequence replaces the visible subsequence of the
+/// full list (sorted by the existing `order` column), so hidden coins
+/// keep their exact slots; everything is then renumbered 0..n-1. The
+/// Edit page's Order field writes the same column — last writer wins.
+pub async fn coin_reorder(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let Some(data) = body_json(&request) else {
+        return Ok(admin_json(400, json!({ "ok": false, "error": "Invalid JSON" })));
+    };
+    let submitted: Vec<i64> = data["coin_ids"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|v| v.as_i64()).collect())
+        .unwrap_or_default();
+
+    let mut all = Coin::query().order_by(Coin::order.asc()).get().await?;
+    // Deterministic merge base even if two coins share an order value.
+    all.sort_by_key(|coin| (coin.order, coin.id));
+
+    let visible_ids: Vec<i64> = all.iter().filter(|coin| !coin.is_hidden).map(|coin| coin.id).collect();
+    let mut submitted_sorted = submitted.clone();
+    submitted_sorted.sort_unstable();
+    let mut visible_sorted = visible_ids.clone();
+    visible_sorted.sort_unstable();
+    if submitted_sorted != visible_sorted {
+        return Ok(admin_json(
+            200,
+            json!({ "ok": false, "error": "Coin list changed — reload and try again" }),
+        ));
+    }
+
+    let mut next = submitted.iter();
+    let merged: Vec<i64> = all
+        .iter()
+        .map(|coin| {
+            if coin.is_hidden {
+                coin.id
+            } else {
+                *next.next().expect("visible counts checked")
+            }
+        })
+        .collect();
+
+    let changes: Vec<(i64, i64)> = merged
+        .iter()
+        .enumerate()
+        .filter_map(|(position, coin_id)| {
+            let coin = all.iter().find(|coin| coin.id == *coin_id)?;
+            let new_order = position as i64;
+            (coin.order != new_order).then_some((coin.id, new_order))
+        })
+        .collect();
+    for (coin_id, new_order) in changes {
+        let mut coin = Coin::find(coin_id).await?.ok_or_else(|| laravel::abort(404))?;
+        update!(coin { order: new_order }).await?;
+    }
+    Ok(admin_json(200, json!({ "ok": true })))
+}
+
 /// Source CoinAdmin bulk actions: delete every approved (or cancelled)
 /// order of the selected coins.
 pub async fn coins_delete_orders(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
