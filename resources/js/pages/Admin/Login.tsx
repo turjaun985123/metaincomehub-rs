@@ -74,10 +74,6 @@ export default function AdminLogin() {
                         Log in
                     </button>
                 </form>
-
-                <p className="adm-muted" style={{ marginTop: '1rem', textAlign: 'center' }}>
-                    <a href="/admin/forgot/">Forgot password?</a>
-                </p>
             </div>
         </div>
     );

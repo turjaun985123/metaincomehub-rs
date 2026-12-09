@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::services::Telegram;
 use crate::http::middleware::ADMIN_INTENDED;
-use crate::models::{AdminPasswordReset, BotAdminSession, TelegramProfile, User};
+use crate::models::{AdminPasswordReset, BotAdminSession, User};
 use crate::services::telegram;
 
 #[laravel::input]
@@ -91,15 +91,18 @@ pub async fn logout(auth: Auth<User>) -> laravel::Result<Response> {
     Ok(Redirect::to("/admin/login/").into_response())
 }
 
-// ── Forgot password (Telegram-delivered reset code) ─────────────────
-// User order 2026-12-09: the panel has no mail channel, so recovery
-// goes through the bot to the admin's linked Telegram account (the
-// original used Django admin's email reset). Every response is
-// generic — nothing reveals whether an account exists, is an admin,
-// or has Telegram linked.
+// ── Forgotten password (Telegram-delivered reset code) ──────────────
+// The user's own design (2026-12-09): there is NO "forgot password"
+// link on the login page. The recovery page lives at the unlinked
+// /admin/forgottenpassword URL, which admins save ahead of time —
+// together with the recovery Telegram ID they store on their account
+// from the Dashboard Security card. A reset code is sent by the bot
+// to that SAVED Telegram ID only. Every response is generic —
+// nothing reveals whether an account exists, is an admin, or has a
+// recovery ID saved.
 
 const FORGOT_GENERIC_MESSAGE: &str =
-    "If that admin account exists and has Telegram linked, a reset code has been sent.";
+    "If that admin account exists and has a recovery Telegram ID saved, a reset code has been sent.";
 const RESET_CODE_TTL_MINUTES: i64 = 10;
 const RESET_MAX_ATTEMPTS: i64 = 5;
 const RESET_HOURLY_CAP: i64 = 5;
@@ -121,8 +124,14 @@ fn now() -> Timestamp {
     laravel::now().into()
 }
 
-/// The login lookup: a user matched by email or name.
+/// The recovery lookup: a user matched by email, name, or numeric
+/// user ID (the recovery page accepts "username or user id").
 async fn find_user(username: &str) -> laravel::Result<Option<User>> {
+    if let Ok(id) = username.parse::<u64>()
+        && let Some(user) = User::find(id).await?
+    {
+        return Ok(Some(user));
+    }
     Ok(User::query()
         .filter(User::email.eq(username.to_string()))
         .first()
@@ -143,14 +152,17 @@ fn generate_reset_code() -> String {
     n.to_string()
 }
 
-pub async fn forgot_page() -> laravel::Result<Page> {
-    Ok(inertia::render("Admin/Forgot", props! {}))
+pub async fn forgotten_page() -> laravel::Result<Page> {
+    Ok(inertia::render("Admin/ForgottenPassword", props! {}))
 }
 
 /// Request a reset code. Always answers with the same generic message;
-/// a code is only created (and sent) for an admin with a linked
-/// Telegram profile, subject to the resend cooldown + hourly cap.
-pub async fn forgot(telegram_config: Section<Telegram>, request: Request) -> laravel::Result<Response> {
+/// a code is only created (and sent) for an admin who saved a recovery
+/// Telegram ID, subject to the resend cooldown + hourly cap.
+pub async fn forgotten_request(
+    telegram_config: Section<Telegram>,
+    request: Request,
+) -> laravel::Result<Response> {
     let input: AdminForgotInput = request.parse().unwrap_or(AdminForgotInput { username: None });
     let username = input.username.unwrap_or_default().trim().to_string();
 
@@ -162,20 +174,19 @@ pub async fn forgot(telegram_config: Section<Telegram>, request: Request) -> lar
     }
 
     inertia::flash("status", FORGOT_GENERIC_MESSAGE)?;
-    Ok(Redirect::to("/admin/forgot/").into_response())
+    Ok(Redirect::to("/admin/forgottenpassword").into_response())
 }
 
 async fn issue_reset_code(user: &User, bot_token: &str) -> laravel::Result<()> {
     let user_id = user.id as i64;
-    let Some(profile) = TelegramProfile::query()
-        .filter(TelegramProfile::user_id.eq(user_id))
-        .first()
-        .await?
-    else {
-        // No Telegram link: recovery for this account stays
-        // owner-assisted. Logged server-side only — the response
-        // the requester sees stays generic.
-        tracing::warn!(user_id, "admin password reset requested but no telegram profile is linked");
+    let Some(recovery_telegram_id) = user.recovery_telegram_id else {
+        // No recovery ID saved ahead of time: nothing is sent and
+        // recovery for this account stays owner-assisted. Logged
+        // server-side only — the response stays generic.
+        tracing::warn!(
+            user_id,
+            "admin password reset requested but no recovery telegram id is saved"
+        );
         return Ok(());
     };
 
@@ -217,19 +228,15 @@ async fn issue_reset_code(user: &User, bot_token: &str) -> laravel::Result<()> {
     .await?;
 
     let text = format!(
-        "🔐 MetaIncomeHub admin password reset\n\nYour reset code is: {code}\n\nEnter it on the reset page within {RESET_CODE_TTL_MINUTES} minutes. If you didn't request this, ignore this message — your password has not changed."
+        "🔐 MetaIncomeHub admin password reset\n\nYour reset code is: {code}\n\nEnter it on the recovery page within {RESET_CODE_TTL_MINUTES} minutes. If you didn't request this, ignore this message — your password has not changed."
     );
-    telegram::send_message_plain(bot_token, profile.telegram_id, &text, None).await?;
+    telegram::send_message_plain(bot_token, recovery_telegram_id, &text, None).await?;
     Ok(())
-}
-
-pub async fn reset_page() -> laravel::Result<Page> {
-    Ok(inertia::render("Admin/ForgotReset", props! {}))
 }
 
 fn invalid_reset() -> laravel::Result<Response> {
     inertia::flash("error", "Invalid or expired code.")?;
-    Ok(Redirect::to("/admin/forgot/reset/").into_response())
+    Ok(Redirect::to("/admin/forgottenpassword").into_response())
 }
 
 /// Verify a reset code and set the new password. Code failures all
@@ -239,7 +246,7 @@ fn invalid_reset() -> laravel::Result<Response> {
 /// the changed password hash makes the framework reject the user's
 /// other web sessions on their next request (per-session password
 /// fingerprint).
-pub async fn reset(request: Request) -> laravel::Result<Response> {
+pub async fn forgotten_reset(request: Request) -> laravel::Result<Response> {
     let input: AdminResetInput = request.parse().unwrap_or(AdminResetInput {
         username: None,
         code: None,
@@ -253,11 +260,11 @@ pub async fn reset(request: Request) -> laravel::Result<Response> {
 
     if password.len() < 8 {
         inertia::flash("error", "New password must be at least 8 characters.")?;
-        return Ok(Redirect::to("/admin/forgot/reset/").into_response());
+        return Ok(Redirect::to("/admin/forgottenpassword").into_response());
     }
     if password != confirmation {
         inertia::flash("error", "Passwords do not match.")?;
-        return Ok(Redirect::to("/admin/forgot/reset/").into_response());
+        return Ok(Redirect::to("/admin/forgottenpassword").into_response());
     }
 
     let Some(user) = find_user(&username).await?.filter(|u| u.is_admin) else {
@@ -309,4 +316,38 @@ pub async fn reset(request: Request) -> laravel::Result<Response> {
 
     inertia::flash("status", "Password updated — sign in with your new password.")?;
     Ok(Redirect::to("/admin/login/").into_response())
+}
+
+#[laravel::input]
+pub struct RecoveryTelegramInput {
+    pub telegram_id: Option<String>,
+}
+
+/// Dashboard Security card: save (or clear) the signed-in admin's
+/// recovery Telegram ID — the chat the forgotten-password code is
+/// sent to. It must be set ahead of time, before the password is ever
+/// forgotten; there is deliberately no way to set it while locked out.
+pub async fn save_recovery_telegram(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
+    let Some(mut user) = auth.user().await? else {
+        return Ok(Redirect::to("/admin/login/").into_response());
+    };
+    if !user.is_admin {
+        return Err(laravel::abort(403));
+    }
+    let input: RecoveryTelegramInput = request.parse().unwrap_or(RecoveryTelegramInput { telegram_id: None });
+    let raw = input.telegram_id.unwrap_or_default().trim().to_string();
+    let recovery_telegram_id = if raw.is_empty() {
+        None
+    } else {
+        match raw.parse::<i64>() {
+            Ok(id) => Some(id),
+            Err(_) => {
+                inertia::flash("error", "Recovery Telegram ID must be a number (your Telegram user ID).")?;
+                return Ok(Redirect::to("/admin/").into_response());
+            }
+        }
+    };
+    update!(user { recovery_telegram_id }).await?;
+    inertia::flash("status", "Recovery Telegram ID saved.")?;
+    Ok(Redirect::to("/admin/").into_response())
 }

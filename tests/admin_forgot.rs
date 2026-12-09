@@ -1,7 +1,9 @@
-//! Telegram-based forgot password for the web admin panel (user order
-//! 2026-12-09). The bot sends a 6-digit code to the admin's linked
-//! Telegram account; only its hash is stored. Every response is
-//! generic — accounts cannot be enumerated.
+//! Forgotten password for the web admin panel — the user's own
+//! design (2026-12-09). No link from the login page: the recovery
+//! page lives at the unlinked /admin/forgottenpassword URL, and the
+//! bot sends the one-time code to the recovery Telegram ID the admin
+//! saved ahead of time on their account (Dashboard Security card).
+//! Only the code's hash is stored; every response is generic.
 
 use std::sync::Mutex;
 
@@ -19,7 +21,7 @@ fn app_with_telegram() -> Application {
 }
 
 /// (chat_id, text) pairs captured by the Telegram fake, so a test can
-/// read the code that was "sent" to its own admin.
+/// read the code that was "sent" to its own chat.
 static SENT: Mutex<Vec<(i64, String)>> = Mutex::new(Vec::new());
 
 macro_rules! fake_telegram {
@@ -47,47 +49,57 @@ fn code_sent_to(chat_id: i64) -> String {
     digits[..6].to_string()
 }
 
-async fn make_user(name: &str, email: &str, password: &str, is_admin: bool) -> User {
+async fn make_user(name: &str, email: &str, password: &str, is_admin: bool, recovery: Option<i64>) -> User {
     create!(User {
         name: name.to_string(),
         email: email.to_string(),
         password: password,
         is_admin,
+        recovery_telegram_id: recovery,
     })
     .await
     .expect("user")
 }
 
-async fn link_telegram(user: &User, telegram_id: i64) {
-    create!(TelegramProfile {
-        user_id: user.id as i64,
-        telegram_id,
-        username: "linked",
-    })
-    .await
-    .expect("profile");
-}
-
 async fn request_code(app: &Application, username: &str) {
-    app.post("/admin/forgot/")
+    app.post("/admin/forgottenpassword")
         .form([("username", username)])
         .await
-        .assert_redirect_to("/admin/forgot/");
+        .assert_redirect_to("/admin/forgottenpassword");
+}
+
+async fn submit_reset(
+    app: &Application,
+    username: &str,
+    code: &str,
+    password: &str,
+) -> laravel::testing::TestResponse {
+    app.post("/admin/forgottenpassword/reset/")
+        .form([
+            ("username", username),
+            ("code", code),
+            ("password", password),
+            ("password_confirmation", password),
+        ])
+        .await
 }
 
 #[laravel::test(app = app_with_telegram)]
-async fn forgot_page_renders_for_guests(app: Application) {
-    app.get("/admin/forgot/").await.assert_ok();
-    app.get("/admin/forgot/reset/").await.assert_ok();
-    // The login page links to it.
-    app.get("/admin/login/").await.assert_ok();
+async fn forgotten_page_renders_for_guests_and_old_path_is_gone(app: Application) {
+    // Both spellings work — a locked-out admin may type either.
+    app.get("/admin/forgottenpassword").await.assert_ok();
+    app.get("/admin/forgottenpassword/").await.assert_ok();
+
+    // The superseded /admin/forgot/ design no longer exists.
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, None).await;
+    app.get("/admin/forgot/").acting_as(&admin).await.assert_not_found();
 }
 
 #[laravel::test(app = app_with_telegram)]
-async fn happy_path_reset_code_changes_the_password(app: Application) {
+async fn happy_path_code_goes_to_the_saved_recovery_id(app: Application) {
     let _http = fake_telegram!();
-    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true).await;
-    link_telegram(&admin, 555001).await;
+    // No TelegramProfile at all — the saved recovery ID is the target.
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555001)).await;
 
     request_code(&app, "boss").await;
     let code = code_sent_to(555001);
@@ -101,13 +113,7 @@ async fn happy_path_reset_code_changes_the_password(app: Application) {
     assert_ne!(entry.code_hash, code);
     assert_eq!(entry.code_hash.len(), 64);
 
-    app.post("/admin/forgot/reset/")
-        .form([
-            ("username", "boss"),
-            ("code", code.as_str()),
-            ("password", "new-password-1"),
-            ("password_confirmation", "new-password-1"),
-        ])
+    submit_reset(&app, "boss", &code, "new-password-1")
         .await
         .assert_redirect_to("/admin/login/");
 
@@ -132,24 +138,45 @@ async fn happy_path_reset_code_changes_the_password(app: Application) {
 }
 
 #[laravel::test(app = app_with_telegram)]
+async fn saved_recovery_id_wins_over_the_linked_profile(app: Application) {
+    let _http = fake_telegram!();
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555010)).await;
+    create!(TelegramProfile {
+        user_id: admin.id as i64,
+        telegram_id: 999999,
+        username: "linked",
+    })
+    .await
+    .expect("profile");
+
+    request_code(&app, "boss").await;
+    // The code went to the SAVED recovery ID, not the profile's chat.
+    let _ = code_sent_to(555010);
+    let sent = SENT.lock().expect("sent lock");
+    assert!(sent.iter().all(|(id, _)| *id != 999999), "profile chat must not receive the code");
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn account_can_be_matched_by_user_id(app: Application) {
+    let _http = fake_telegram!();
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555011)).await;
+
+    request_code(&app, &admin.id.to_string()).await;
+    let _ = code_sent_to(555011);
+}
+
+#[laravel::test(app = app_with_telegram)]
 async fn wrong_code_is_rejected_and_burns_an_attempt(app: Application) {
     let _http = fake_telegram!();
-    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true).await;
-    link_telegram(&admin, 555002).await;
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555002)).await;
 
     request_code(&app, "boss").await;
     let real_code = code_sent_to(555002);
     let wrong_code = if real_code == "111111" { "222222" } else { "111111" };
 
-    app.post("/admin/forgot/reset/")
-        .form([
-            ("username", "boss"),
-            ("code", wrong_code),
-            ("password", "new-password-1"),
-            ("password_confirmation", "new-password-1"),
-        ])
+    submit_reset(&app, "boss", wrong_code, "new-password-1")
         .await
-        .assert_redirect_to("/admin/forgot/reset/");
+        .assert_redirect_to("/admin/forgottenpassword");
 
     let entry = AdminPasswordReset::query()
         .first()
@@ -169,8 +196,7 @@ async fn wrong_code_is_rejected_and_burns_an_attempt(app: Application) {
 #[laravel::test(app = app_with_telegram)]
 async fn expired_code_is_rejected(app: Application) {
     let _http = fake_telegram!();
-    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true).await;
-    link_telegram(&admin, 555003).await;
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555003)).await;
 
     request_code(&app, "boss").await;
     let code = code_sent_to(555003);
@@ -186,15 +212,9 @@ async fn expired_code_is_rejected(app: Application) {
     .await
     .expect("expire the code");
 
-    app.post("/admin/forgot/reset/")
-        .form([
-            ("username", "boss"),
-            ("code", code.as_str()),
-            ("password", "new-password-1"),
-            ("password_confirmation", "new-password-1"),
-        ])
+    submit_reset(&app, "boss", &code, "new-password-1")
         .await
-        .assert_redirect_to("/admin/forgot/reset/");
+        .assert_redirect_to("/admin/forgottenpassword");
 
     app.post("/admin/login/")
         .form([("username", "boss"), ("password", "old-password-1")])
@@ -205,32 +225,19 @@ async fn expired_code_is_rejected(app: Application) {
 #[laravel::test(app = app_with_telegram)]
 async fn a_used_code_cannot_be_reused(app: Application) {
     let _http = fake_telegram!();
-    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true).await;
-    link_telegram(&admin, 555004).await;
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555004)).await;
 
     request_code(&app, "boss").await;
     let code = code_sent_to(555004);
 
-    app.post("/admin/forgot/reset/")
-        .form([
-            ("username", "boss"),
-            ("code", code.as_str()),
-            ("password", "new-password-1"),
-            ("password_confirmation", "new-password-1"),
-        ])
+    submit_reset(&app, "boss", &code, "new-password-1")
         .await
         .assert_redirect_to("/admin/login/");
 
     // Second use of the same code fails and changes nothing.
-    app.post("/admin/forgot/reset/")
-        .form([
-            ("username", "boss"),
-            ("code", code.as_str()),
-            ("password", "third-password-1"),
-            ("password_confirmation", "third-password-1"),
-        ])
+    submit_reset(&app, "boss", &code, "third-password-1")
         .await
-        .assert_redirect_to("/admin/forgot/reset/");
+        .assert_redirect_to("/admin/forgottenpassword");
 
     app.post("/admin/login/")
         .form([("username", "boss"), ("password", "new-password-1")])
@@ -243,10 +250,9 @@ async fn a_used_code_cannot_be_reused(app: Application) {
 }
 
 #[laravel::test(app = app_with_telegram)]
-async fn non_admin_gets_the_generic_response_and_no_code(app: Application) {
+async fn non_admin_with_a_saved_id_gets_the_generic_response_and_no_code(app: Application) {
     let http = fake_telegram!();
-    let member = make_user("member", "member@telegram.local", "old-password-1", false).await;
-    link_telegram(&member, 555005).await;
+    make_user("member", "member@telegram.local", "old-password-1", false, Some(555005)).await;
 
     request_code(&app, "member").await;
 
@@ -255,9 +261,18 @@ async fn non_admin_gets_the_generic_response_and_no_code(app: Application) {
 }
 
 #[laravel::test(app = app_with_telegram)]
-async fn admin_without_telegram_link_gets_the_generic_response_and_no_code(app: Application) {
+async fn admin_without_a_saved_id_gets_the_generic_response_and_no_code(app: Application) {
     let http = fake_telegram!();
-    make_user("boss", "boss@telegram.local", "old-password-1", true).await;
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, None).await;
+    // Even a linked Telegram profile does not substitute for the
+    // saved recovery ID (the user's design).
+    create!(TelegramProfile {
+        user_id: admin.id as i64,
+        telegram_id: 555006,
+        username: "linked",
+    })
+    .await
+    .expect("profile");
 
     request_code(&app, "boss").await;
 
@@ -268,8 +283,7 @@ async fn admin_without_telegram_link_gets_the_generic_response_and_no_code(app: 
 #[laravel::test(app = app_with_telegram)]
 async fn unknown_username_gets_the_identical_generic_response(app: Application) {
     let http = fake_telegram!();
-    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true).await;
-    link_telegram(&admin, 555006).await;
+    make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555007)).await;
 
     // Same redirect (and same flashed generic message) as for a real
     // account — the requester cannot tell the difference.
@@ -277,4 +291,49 @@ async fn unknown_username_gets_the_identical_generic_response(app: Application) 
 
     http.assert_sent_count(0);
     assert_eq!(AdminPasswordReset::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn recovery_id_is_saved_from_the_dashboard_security_card(app: Application) {
+    let _http = fake_telegram!();
+    let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, None).await;
+
+    // The dashboard carries the saved value as a prop.
+    app.get("/admin/")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/Dashboard")
+        .equals("recovery_telegram_id", "");
+
+    app.post("/admin/security/recovery-telegram/")
+        .acting_as(&admin)
+        .form([("telegram_id", "555020")])
+        .await
+        .assert_redirect_to("/admin/");
+
+    let after = User::find(admin.id).await.expect("query").expect("user");
+    assert_eq!(after.recovery_telegram_id, Some(555020));
+
+    // …and the saved ID is immediately usable for recovery.
+    request_code(&app, "boss").await;
+    let _ = code_sent_to(555020);
+
+    // A non-numeric value is rejected and changes nothing.
+    app.post("/admin/security/recovery-telegram/")
+        .acting_as(&admin)
+        .form([("telegram_id", "not-a-number")])
+        .await
+        .assert_redirect_to("/admin/");
+    let after = User::find(admin.id).await.expect("query").expect("user");
+    assert_eq!(after.recovery_telegram_id, Some(555020));
+
+    // Non-admins cannot use the endpoint at all.
+    let member = make_user("member", "member@telegram.local", "old-password-1", false, None).await;
+    app.post("/admin/security/recovery-telegram/")
+        .acting_as(&member)
+        .form([("telegram_id", "555021")])
+        .await
+        .assert_forbidden();
 }

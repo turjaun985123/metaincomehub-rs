@@ -140,6 +140,9 @@ pub async fn coin_image_remove(user: Authenticated<User>, Params(id): Params<i64
 struct BroadcastView {
     id: i64,
     text: String,
+    /// The text rendered as preview HTML (telegram_format::to_html) —
+    /// the same constructs Telegram receives via MarkdownV2.
+    text_html: String,
     /// Token-safe proxy URL of the broadcast photo (workstream J).
     photo_url: Option<String>,
     status: String,
@@ -165,6 +168,7 @@ async fn broadcast_view(item: &Broadcast) -> BroadcastView {
     BroadcastView {
         id: item.id,
         text: item.text.clone(),
+        text_html: crate::services::telegram_format::to_html(&item.text),
         photo_url: item
             .photo_file_id
             .as_ref()
@@ -366,7 +370,13 @@ pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
     for order in &recent {
         recent_orders.push(order_view(order).await);
     }
-    Ok(inertia::render("Admin/Dashboard", props! { stats, recent_orders }))
+    // Security card (user design 2026-12-09): the signed-in admin's
+    // saved recovery Telegram ID for /admin/forgottenpassword.
+    let recovery_telegram_id = user.recovery_telegram_id.map(|id| id.to_string()).unwrap_or_default();
+    Ok(inertia::render(
+        "Admin/Dashboard",
+        props! { stats, recent_orders, recovery_telegram_id },
+    ))
 }
 
 // ── Orders ───────────────────────────────────────────────────────────
@@ -712,7 +722,14 @@ pub struct CoinFormInput {
 /// stored as exactly 1000.001 raw.
 fn parse_tier_inputs(
     raw: Option<&str>,
-) -> Result<Vec<(laravel::numeric::Decimal, laravel::numeric::Decimal, laravel::numeric::Decimal)>, String> {
+) -> Result<
+    Vec<(
+        laravel::numeric::Decimal,
+        laravel::numeric::Decimal,
+        laravel::numeric::Decimal,
+    )>,
+    String,
+> {
     use laravel::numeric::Decimal;
     let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
         return Ok(vec![]);
@@ -755,7 +772,11 @@ fn parse_tier_inputs(
 
 async fn save_coin_children(
     coin_id: i64,
-    tiers: &[(laravel::numeric::Decimal, laravel::numeric::Decimal, laravel::numeric::Decimal)],
+    tiers: &[(
+        laravel::numeric::Decimal,
+        laravel::numeric::Decimal,
+        laravel::numeric::Decimal,
+    )],
     input: &CoinFormInput,
 ) -> laravel::Result<()> {
     // Replace tiers + receivers wholesale (inline-editing semantics).

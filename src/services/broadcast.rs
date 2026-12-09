@@ -117,27 +117,59 @@ async fn bot_api_call(bot_token: &str, method: &str, payload: serde_json::Value)
     classify(status, &body)
 }
 
+/// True when Telegram rejected the message's formatting (MarkdownV2
+/// entity parse error). A formatting problem must never cost a
+/// delivery: the senders below fall back to the plain text.
+fn is_parse_error(outcome: &SendOutcome) -> bool {
+    matches!(outcome, SendOutcome::Failed(reason) if reason.contains("can't parse entities"))
+}
+
 /// One Bot API sendMessage with full outcome classification (bot_api()
 /// swallows error details, so broadcasts call the client directly).
+/// The admin's text is converted to safe MarkdownV2 (services::
+/// telegram_format) and sent with parse_mode; if Telegram still
+/// rejects the formatting, the plain text is sent instead.
 pub async fn send_one(bot_token: &str, chat_id: i64, text: &str) -> SendOutcome {
-    bot_api_call(
+    let formatted = crate::services::telegram_format::to_markdown_v2(text);
+    let outcome = bot_api_call(
         bot_token,
         "sendMessage",
-        serde_json::json!({ "chat_id": chat_id, "text": text }),
+        serde_json::json!({ "chat_id": chat_id, "text": formatted, "parse_mode": "MarkdownV2" }),
     )
-    .await
+    .await;
+    if is_parse_error(&outcome) {
+        tracing::warn!(chat_id, "telegram rejected the broadcast formatting; resending as plain text");
+        return bot_api_call(
+            bot_token,
+            "sendMessage",
+            serde_json::json!({ "chat_id": chat_id, "text": text }),
+        )
+        .await;
+    }
+    outcome
 }
 
 /// One Bot API sendPhoto by stored `file_id` (workstream J): no
 /// per-recipient upload — Telegram serves the file from its own
 /// servers, so photo deliveries are as fast as text ones. The caption
-/// is the broadcast text; an empty caption is omitted.
+/// is the broadcast text (MarkdownV2-formatted like text broadcasts,
+/// with the same plain fallback); an empty caption is omitted.
 pub async fn send_photo_one(bot_token: &str, chat_id: i64, file_id: &str, caption: &str) -> SendOutcome {
     let mut payload = serde_json::json!({ "chat_id": chat_id, "photo": file_id });
     if !caption.is_empty() {
-        payload["caption"] = serde_json::Value::String(caption.to_string());
+        payload["caption"] = serde_json::Value::String(crate::services::telegram_format::to_markdown_v2(caption));
+        payload["parse_mode"] = serde_json::Value::String("MarkdownV2".to_string());
     }
-    bot_api_call(bot_token, "sendPhoto", payload).await
+    let outcome = bot_api_call(bot_token, "sendPhoto", payload).await;
+    if is_parse_error(&outcome) {
+        tracing::warn!(chat_id, "telegram rejected the caption formatting; resending as plain text");
+        let mut plain = serde_json::json!({ "chat_id": chat_id, "photo": file_id });
+        if !caption.is_empty() {
+            plain["caption"] = serde_json::Value::String(caption.to_string());
+        }
+        return bot_api_call(bot_token, "sendPhoto", plain).await;
+    }
+    outcome
 }
 
 /// What one delivery sends: a text message, or a photo by `file_id`

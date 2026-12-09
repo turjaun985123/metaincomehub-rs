@@ -259,6 +259,28 @@ live-only features surface, they get added to this list the same way.
     >1024-char caption rejected before any Telegram call, deliveries
     assert `sendPhoto` + file_id + caption for every recipient, and a
     photo run whose first sends hit 429 still reaches everyone.
+  - **Telegram text styles (user report 2026-12-09: "style kaj kore
+    na")**: broadcasts previously went out with NO parse mode, so
+    `**bold**`, `__underline__`, `~~strike~~`, `||spoiler||`, `` `code` ``
+    and `[text](url)` arrived as raw symbols (and the panel preview
+    showed them raw too). Now `src/services/telegram_format.rs`
+    converts the admin's written text to SAFE MarkdownV2 — the
+    constructs become entities, every other reserved character in
+    plain text is escaped (so "v1.0 — Active!" is never rejected) —
+    and both `sendMessage` and photo captions go out with
+    `parse_mode=MarkdownV2`. If Telegram still answers a 400
+    can't-parse-entities error for a delivery, that delivery is
+    resent as PLAIN text (logged) — formatting never costs a
+    delivery, and all workstream-A guarantees stand. The compose
+    preview (a TS mirror of the same converter) and the broadcast
+    detail page (`text_html` prop) render the constructs as HTML —
+    bold/italic/underline/strike/code/link, spoiler as a covered
+    span — so what the admin sees is what Telegram delivers; a hint
+    under the composer lists the supported styles. Tests:
+    converter unit tests (each construct, plain-text escaping, the
+    user's sample message end-to-end) + `tests/broadcast.rs`
+    (MarkdownV2 payload asserted, parse-error → plain fallback
+    delivered, detail props carry rendered HTML).
 - [x] **Coin photos**: each coin card on the live site shows a distinct
   custom photo (Coinsta Coin logo, Top/Nitro follower images) in the
   card's icon slot, above the "Submit to Admin →" button; the zip has no
@@ -468,34 +490,49 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   exactly 0.000002), `tests/admin_orders.rs` (K entry stored as exact
   raw bounds; 7dp rejected; start below 1K rejected),
   `tests/admin_instagram.rs` (6dp `price_per_ok` saves; 7dp rejected).
-- **2026-12-09 — Telegram-based forgot password for the web admin
-  panel** (user order: "Telegram diye forgot-password feature banao").
-  The original relied on Django admin's email password reset; this app
-  has **no mail channel — Telegram is its channel**, so recovery is
-  delivered by the bot instead. `GET/POST /admin/forgot/` (throttled
-  10/min like the login POST) always answers with the same generic
-  message ("If that admin account exists and has Telegram linked, a
-  reset code has been sent.") — no account enumeration. For an admin
-  with a linked `TelegramProfile` it generates a 6-digit code, stores
-  only its SHA-256 hash (`admin_password_resets`, migration `000011`:
-  user_id, code_hash, expires_at, attempts, used_at), and sends the
-  code to the profile's telegram_id. Rules: 10-minute expiry,
-  single-use, at most 5 verification attempts (wrong tries increment
-  `attempts`), a fresh code invalidates earlier unused ones, resend
-  cooldown 1/minute and cap 5/hour per account. `GET/POST
-  /admin/forgot/reset/` verifies hash + expiry + attempts; on success
-  it sets the new password, burns the code, deletes the user's other
-  outstanding codes and all their `bot_admin_sessions`; other **web**
-  sessions are invalidated by the framework itself (each session
-  carries a fingerprint of the password hash, so a changed hash fails
-  their next request — framework behaviour, not app code). All code
-  failures show one generic "Invalid or expired code." Admins without
-  a linked Telegram profile get the generic response and no code
-  (recovery stays owner-assisted); the attempt is logged server-side.
-  Tests: `tests/admin_forgot.rs` (8: happy path with new/old password
-  login checks, wrong code + attempts counted, expired rejected,
-  reuse rejected, non-admin / no-profile / unknown username all
-  generic with zero Telegram sends).
+- **2026-12-09 — Telegram-based forgotten password for the web admin
+  panel, the user's own design** (user order: "Telegram diye
+  forgot-password feature banao", then the user's revised design the
+  same day, which supersedes an earlier linked-profile draft before
+  it ever shipped). The original relied on Django admin's email
+  password reset; this app has **no mail channel — Telegram is its
+  channel**. Design: there is **no "forgot password" link on the
+  login page**. Inside the panel, the Dashboard carries a **Security
+  card** where the signed-in admin saves their **recovery Telegram
+  ID** (`users.recovery_telegram_id`, migration `000012`) and copies
+  the recovery URL — the advisory reads, in the user's sense:
+  "Password vule jaoyar age telegram id ebong forgot password link
+  ta copy kore rekhe din" (save the Telegram ID and the recovery
+  link BEFORE you ever forget). The recovery page lives at the
+  unlinked **`/admin/forgottenpassword`** URL (both slash spellings
+  exempted from the admin guest gate). It accepts a **username or
+  user ID**; on a match with an admin who has a recovery ID saved it
+  generates a 6-digit code, stores only its SHA-256 hash
+  (`admin_password_resets`, migration `000011`: user_id, code_hash,
+  expires_at, attempts, used_at), and sends the code via the bot to
+  the **saved** ID (a linked TelegramProfile does NOT substitute).
+  Rules: 10-minute expiry, single-use, at most 5 verification
+  attempts (wrong tries increment `attempts`), a fresh code
+  invalidates earlier unused ones, resend cooldown 1/minute and cap
+  5/hour per account; both POSTs throttled 10/min like the login
+  POST. The reset step (same page) verifies hash + expiry +
+  attempts; on success it sets the new password, burns the code,
+  deletes the user's other outstanding codes and all their
+  `bot_admin_sessions`; other **web** sessions are invalidated by
+  the framework itself (each session carries a fingerprint of the
+  password hash, so a changed hash fails their next request —
+  framework behaviour, not app code). Every response is generic
+  ("If that admin account exists and has a recovery Telegram ID
+  saved, a reset code has been sent." / one generic "Invalid or
+  expired code.") — no account enumeration; a match without a saved
+  ID sends nothing and is logged server-side (recovery stays
+  owner-assisted). Tests: `tests/admin_forgot.rs` (11: both URL
+  spellings render for guests + old path 404, happy path with
+  new/old password login checks, saved ID wins over a linked
+  profile, match by user ID, wrong code + attempts counted, expired
+  rejected, reuse rejected, non-admin / no-saved-ID / unknown
+  username all generic with zero Telegram sends, Security-card save
+  endpoint incl. non-numeric rejection and non-admin 403).
 
 ## Upgrades
 

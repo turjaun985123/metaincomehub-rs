@@ -496,3 +496,105 @@ async fn photo_broadcast_survives_rate_limit_and_reaches_everyone(_app: Applicat
     assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
     assert_eq!(after.sent_count, 5);
 }
+
+// ── Telegram formatting (user report 2026-12-09: styles did not render) ──
+
+/// Request payloads captured by the formatting tests' Telegram fake.
+static FORMAT_SENT: std::sync::Mutex<Vec<serde_json::Value>> = std::sync::Mutex::new(Vec::new());
+
+#[laravel::test]
+async fn chunk_sends_markdown_v2_formatted_text(_app: Application) {
+    let user = make_user("fmt@telegram.local", false).await;
+    make_profile(&user, 111, false, false).await;
+
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        FORMAT_SENT.lock().expect("lock").push(request.data().clone());
+        client::response().json(json!({ "ok": true, "result": {} }))
+    });
+
+    let created = broadcast::create_broadcast(
+        Some(user.id as i64),
+        0,
+        "**Hello** v1.0 is live!",
+        Broadcast::STATUS_QUEUED,
+        None,
+    )
+    .await
+    .expect("broadcast");
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 1);
+
+    let sent = FORMAT_SENT.lock().expect("lock");
+    let mine: Vec<_> = sent.iter().filter(|p| p["chat_id"] == json!(111)).collect();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["parse_mode"], json!("MarkdownV2"));
+    // Bold converted, plain punctuation escaped — never rejected.
+    assert_eq!(mine[0]["text"], json!("*Hello* v1\\.0 is live\\!"));
+}
+
+#[laravel::test]
+async fn parse_error_falls_back_to_plain_text(_app: Application) {
+    let user = make_user("fmt-fallback@telegram.local", false).await;
+    make_profile(&user, 333, false, false).await;
+
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        let data = request.data().clone();
+        FORMAT_SENT.lock().expect("lock").push(data.clone());
+        if data.get("parse_mode").is_some() {
+            client::response().status(400).json(json!({
+                "ok": false, "error_code": 400,
+                "description": "Bad Request: can't parse entities: Unsupported start tag",
+            }))
+        } else {
+            client::response().json(json!({ "ok": true, "result": {} }))
+        }
+    });
+
+    let created = broadcast::create_broadcast(
+        Some(user.id as i64),
+        0,
+        "**Hello** everyone",
+        Broadcast::STATUS_QUEUED,
+        None,
+    )
+    .await
+    .expect("broadcast");
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
+        .await
+        .expect("chunk");
+    // The delivery still lands — formatting never costs a delivery.
+    assert_eq!(result.processed, 1);
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.sent_count, 1);
+
+    let sent = FORMAT_SENT.lock().expect("lock");
+    let mine: Vec<_> = sent.iter().filter(|p| p["chat_id"] == json!(333)).collect();
+    assert_eq!(mine.len(), 2, "formatted attempt + plain fallback");
+    assert_eq!(mine[0]["parse_mode"], json!("MarkdownV2"));
+    assert!(mine[1].get("parse_mode").is_none());
+    assert_eq!(mine[1]["text"], json!("**Hello** everyone"));
+}
+
+#[laravel::test]
+async fn broadcast_detail_preview_props_carry_rendered_html(app: Application) {
+    let admin = make_user("fmt-admin@telegram.local", true).await;
+    let created = broadcast::create_broadcast(
+        Some(admin.id as i64),
+        0,
+        "**Hello** world",
+        Broadcast::STATUS_DRAFT,
+        None,
+    )
+    .await
+    .expect("broadcast");
+
+    app.get(format!("/admin/broadcast/{}/", created.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/BroadcastShow")
+        .equals("broadcast.text_html", "<strong>Hello</strong> world");
+}

@@ -122,10 +122,7 @@ async fn coin_crud_with_inlines_and_toggle(app: Application) {
             ("order", "3"),
             ("require_sender_token", "false"),
             ("sender_token_label", "Coupon"),
-            (
-                "tiers_json",
-                r#"[{"min_k":"1","max_k":"10","price_per_k":"50.00"}]"#,
-            ),
+            ("tiers_json", r#"[{"min_k":"1","max_k":"10","price_per_k":"50.00"}]"#),
             ("receivers_json", r#"[{"username":"@recv","note":"main"}]"#),
         ])
         .await
@@ -183,7 +180,9 @@ async fn coin_tier_six_decimal_places_save_exactly(app: Application) {
 
     app.post("/admin/coins/new/")
         .acting_as(&admin)
-        .form(coin_form(r#"[{"min_k":"1.000001","max_k":"2.123456","price_per_k":"0.000001"}]"#))
+        .form(coin_form(
+            r#"[{"min_k":"1.000001","max_k":"2.123456","price_per_k":"0.000001"}]"#,
+        ))
         .await
         .assert_redirect_to("/admin/coins/");
 

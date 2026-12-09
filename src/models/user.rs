@@ -13,6 +13,11 @@ pub struct User {
     /// Gates the custom admin panel and the bot `/admin` login.
     #[default]
     pub is_admin: bool,
+    /// Telegram chat ID the admin saved for password recovery
+    /// (user design 2026-12-09): the /admin/forgottenpassword flow
+    /// sends its one-time reset code here. Saved ahead of time from
+    /// the Dashboard Security card; null = no recovery target.
+    pub recovery_telegram_id: Option<i64>,
     #[serde(skip)]
     pub password: PasswordHash,
     #[serde(skip)]

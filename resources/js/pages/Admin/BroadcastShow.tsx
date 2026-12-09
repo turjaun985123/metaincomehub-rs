@@ -6,6 +6,7 @@ import AdminLayout from '../../components/AdminLayout';
 interface BroadcastItem {
     id: number;
     text: string;
+    text_html: string;
     photo_url: string | null;
     status: string;
     total_count: number;
@@ -79,9 +80,13 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
                             }}
                         />
                     )}
-                    <div className="mb-5 text-sm" style={{ whiteSpace: 'pre-wrap' }}>
-                        {broadcast.text || (broadcast.photo_url ? '(no caption)' : '')}
-                    </div>
+                    <div
+                        className="tg-text mb-5 text-sm"
+                        style={{ whiteSpace: 'pre-wrap' }}
+                        dangerouslySetInnerHTML={{
+                            __html: broadcast.text_html || (broadcast.photo_url ? '(no caption)' : ''),
+                        }}
+                    />
 
                     <div
                         className="mb-2 h-2.5 w-full overflow-hidden rounded-full"

@@ -1,4 +1,5 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { useRef, useState } from 'react';
 
 import AdminLayout from '../../components/AdminLayout';
 
@@ -15,6 +16,7 @@ interface RecentOrder {
 interface Props {
     stats: Record<string, number>;
     recent_orders: RecentOrder[];
+    recovery_telegram_id: string;
 }
 
 const STAT_CARDS: Array<[string, string, string, string]> = [
@@ -35,7 +37,30 @@ const STATUS_STYLE: Record<string, { background: string; color: string }> = {
     cancelled: { background: 'rgba(239,68,68,0.12)', color: '#f87171' },
 };
 
-export default function AdminDashboard({ stats, recent_orders }: Props) {
+export default function AdminDashboard({ stats, recent_orders, recovery_telegram_id }: Props) {
+    const page = usePage();
+    const flash = page.flash as { status?: string; error?: string } | undefined;
+    const [telegramId, setTelegramId] = useState(recovery_telegram_id);
+    const [copied, setCopied] = useState(false);
+    const linkRef = useRef<HTMLInputElement>(null);
+    const recoveryUrl =
+        typeof window !== 'undefined' ? `${window.location.origin}/admin/forgottenpassword` : '/admin/forgottenpassword';
+
+    const saveRecoveryId = () => {
+        router.post('/admin/security/recovery-telegram/', { telegram_id: telegramId });
+    };
+
+    const copyLink = async () => {
+        try {
+            await navigator.clipboard.writeText(recoveryUrl);
+        } catch {
+            linkRef.current?.select();
+            document.execCommand('copy');
+        }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+    };
+
     return (
         <AdminLayout current="/admin/">
             <Head title="Admin · Dashboard" />
@@ -43,6 +68,9 @@ export default function AdminDashboard({ stats, recent_orders }: Props) {
                 <h1 className="adm-title">
                     Admin · <span>Dashboard</span>
                 </h1>
+
+                {flash?.status && <div className="adm-success">{flash.status}</div>}
+                {flash?.error && <div className="adm-error">{flash.error}</div>}
 
                 {/* Stat cards — 2-up on mobile, widening with the desktop shell */}
                 <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
@@ -125,6 +153,55 @@ export default function AdminDashboard({ stats, recent_orders }: Props) {
                             style={{ color: 'var(--muted)', fontSize: '0.75rem' }}
                         />
                     </Link>
+                </div>
+
+                {/* Security — password recovery (user design 2026-12-09):
+                    the recovery Telegram ID + the unlinked recovery URL
+                    are saved ahead of time, before a password is ever
+                    forgotten. */}
+                <h2 className="mt-8 mb-3 font-display text-base font-bold">Security — password recovery</h2>
+                <div className="adm-card">
+                    <p className="adm-muted" style={{ marginBottom: '1rem' }}>
+                        <strong style={{ color: 'var(--text)' }}>Before you ever forget your password:</strong> save
+                        your Telegram ID here and copy the recovery link somewhere safe. If you get locked out, open
+                        the recovery link — the bot will send a one-time reset code to this Telegram ID.
+                    </p>
+                    <label className="adm-label" htmlFor="recovery-telegram-id">
+                        Recovery Telegram ID
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <input
+                            id="recovery-telegram-id"
+                            className="adm-input"
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="e.g. 123456789"
+                            value={telegramId}
+                            onChange={(event) => setTelegramId(event.target.value)}
+                            style={{ maxWidth: '16rem' }}
+                        />
+                        <button type="button" className="adm-btn adm-btn-accent" onClick={saveRecoveryId}>
+                            Save
+                        </button>
+                    </div>
+                    <label className="adm-label" htmlFor="recovery-link" style={{ marginTop: '1rem' }}>
+                        Recovery link (keep a copy)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <input
+                            id="recovery-link"
+                            ref={linkRef}
+                            className="adm-input"
+                            type="text"
+                            readOnly
+                            value={recoveryUrl}
+                            onFocus={(event) => event.target.select()}
+                            style={{ maxWidth: '26rem' }}
+                        />
+                        <button type="button" className="adm-btn" onClick={copyLink}>
+                            {copied ? 'Copied ✓' : 'Copy link'}
+                        </button>
+                    </div>
                 </div>
 
                 {/* Recent activity */}

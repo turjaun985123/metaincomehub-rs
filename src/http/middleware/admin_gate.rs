@@ -23,7 +23,17 @@ use crate::models::User;
 pub const ADMIN_INTENDED: &str = "admin_intended";
 
 /// The panel's own auth endpoints must stay reachable for guests.
-const EXEMPT: [&str; 4] = ["/admin/login/", "/admin/logout/", "/admin/forgot/", "/admin/forgot/reset/"];
+/// The forgotten-password paths are exempt in both spellings: the
+/// router is trailing-slash-insensitive, this comparison is not, and
+/// a locked-out admin may well type the link without the slash.
+const EXEMPT: [&str; 6] = [
+    "/admin/login/",
+    "/admin/logout/",
+    "/admin/forgottenpassword",
+    "/admin/forgottenpassword/",
+    "/admin/forgottenpassword/reset",
+    "/admin/forgottenpassword/reset/",
+];
 
 #[middleware]
 pub async fn admin_panel_gate(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {

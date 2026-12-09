@@ -3796,6 +3796,35 @@ body {
     max-width: 380px;
 }
 
+/* Broadcast message rendering (telegram_format previews): the HTML the
+   server/TS formatter emits for Telegram-style text. Spoilers render
+   covered, like in Telegram clients. */
+.tg-text code {
+    background: rgba(255, 255, 255, 0.09);
+    border-radius: 4px;
+    padding: 0 0.3em;
+    font-size: 0.92em;
+}
+.tg-text pre {
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 8px;
+    padding: 0.6rem 0.8rem;
+    overflow-x: auto;
+    white-space: pre-wrap;
+}
+.tg-text a {
+    color: var(--accent);
+    text-decoration: underline;
+}
+.tg-spoiler {
+    background: rgba(255, 255, 255, 0.16);
+    color: transparent;
+    border-radius: 4px;
+    padding: 0 0.3em;
+    text-shadow: 0 0 9px rgba(232, 236, 244, 0.75);
+    user-select: none;
+}
+
 /* ── Admin orders (original admin change_list.html, scoped) ── */
 .admin-orders {
     --surface: #0f1520;

@@ -234,9 +234,7 @@ fn parse_time(raw: Option<&str>, fallback: Time) -> Time {
 /// integral (they count discrete OKs — there is no K unit here), but
 /// the price per OK follows the same money rule as coin tiers (user
 /// order 2026-12-09): up to 6 decimal places, never silently rounded.
-fn parse_session_tier_inputs(
-    raw: Option<&str>,
-) -> Result<Vec<(i64, Option<i64>, laravel::numeric::Decimal)>, String> {
+fn parse_session_tier_inputs(raw: Option<&str>) -> Result<Vec<(i64, Option<i64>, laravel::numeric::Decimal)>, String> {
     use laravel::numeric::Decimal;
     let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
         return Ok(vec![]);

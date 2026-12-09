@@ -66,17 +66,20 @@ pub fn routes(route: &mut Router) {
         .post("/admin/login/", admin_auth::login)
         .middleware(Throttle::per_minute(10).bucket("admin-login"));
     route.post("/admin/logout/", admin_auth::logout);
-    // Telegram-based forgot password (user order 2026-12-09): the code
-    // is sent by the bot to the admin's linked Telegram account. Both
-    // POSTs are throttled like the login POST.
-    route.get("/admin/forgot/", admin_auth::forgot_page);
+    // Telegram-based forgotten password (the user's own design,
+    // 2026-12-09): NO link from the login page — the recovery page
+    // lives at this unlinked URL, which admins save ahead of time
+    // together with the recovery Telegram ID stored on their account
+    // (Dashboard Security card). The code is sent by the bot to that
+    // saved ID. Both POSTs are throttled like the login POST.
+    route.get("/admin/forgottenpassword/", admin_auth::forgotten_page);
     route
-        .post("/admin/forgot/", admin_auth::forgot)
-        .middleware(Throttle::per_minute(10).bucket("admin-forgot"));
-    route.get("/admin/forgot/reset/", admin_auth::reset_page);
+        .post("/admin/forgottenpassword/", admin_auth::forgotten_request)
+        .middleware(Throttle::per_minute(10).bucket("admin-forgotten"));
     route
-        .post("/admin/forgot/reset/", admin_auth::reset)
-        .middleware(Throttle::per_minute(10).bucket("admin-forgot-reset"));
+        .post("/admin/forgottenpassword/reset/", admin_auth::forgotten_reset)
+        .middleware(Throttle::per_minute(10).bucket("admin-forgotten-reset"));
+    route.post("/admin/security/recovery-telegram/", admin_auth::save_recovery_telegram);
 
     // Custom admin panel (is_admin-gated inside the handlers). The
     // router is trailing-slash-insensitive, so the dashboard route
