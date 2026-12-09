@@ -125,7 +125,10 @@ async fn expired_suspension_auto_clears(app: Application) {
         .await
         .assert_ok();
 
-    let after = TelegramProfile::find(profile.id).await.expect("query").expect("profile");
+    let after = TelegramProfile::find(profile.id)
+        .await
+        .expect("query")
+        .expect("profile");
     assert!(!after.is_banned);
     assert!(after.banned_until.is_none());
 }
