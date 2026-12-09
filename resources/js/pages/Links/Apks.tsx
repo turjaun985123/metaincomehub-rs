@@ -1,22 +1,24 @@
+import { Head } from '@inertiajs/react';
+
 import Layout from '../../components/Layout';
 import { ApkCard, EmptyNote, type ApkItem } from './shared';
 
+/** Source alllinks/apk_links.html. */
 export default function Apks({ apk_links }: { apk_links: ApkItem[] }) {
     return (
         <Layout>
-            <div className="mx-auto max-w-[860px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    APK <span style={{ color: 'var(--accent)' }}>Downloads</span>
-                </h1>
-                {apk_links.length ? (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        {apk_links.map((a) => (
-                            <ApkCard key={a.id} item={a} />
-                        ))}
-                    </div>
-                ) : (
-                    <EmptyNote text="No APK links yet." />
-                )}
+            <Head title="APK Downloads — MetaIncomeHub" />
+            <div className="links-wrap">
+                <div className="section" style={{ marginBottom: '2.5rem' }}>
+                    <h2 className="section-title">
+                        <i className="fas fa-mobile-screen-button" /> APK Downloads
+                    </h2>
+                    {apk_links.length ? (
+                        apk_links.map((a) => <ApkCard key={a.id} item={a} />)
+                    ) : (
+                        <EmptyNote text="No APK links yet." />
+                    )}
+                </div>
             </div>
         </Layout>
     );

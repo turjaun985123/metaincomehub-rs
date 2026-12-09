@@ -60,6 +60,28 @@ struct SessionView {
     target_date: String,
     open_datetime: String,
     close_datetime: String,
+    is_active: bool,
+}
+
+/// Builds the session view with the daily open/close datetimes the
+/// original templates render (overnight windows open the day before the
+/// target date, matching `index`).
+fn session_view(session: &SubmissionSession, target: Date) -> SessionView {
+    let overnight = session.open_time > session.close_time;
+    let open_date = if overnight {
+        target.yesterday().unwrap_or(target)
+    } else {
+        target
+    };
+    SessionView {
+        id: session.id,
+        title: session.title.clone(),
+        description: session.description.clone(),
+        target_date: fmt_date(&target),
+        open_datetime: fmt_datetime(&open_date, &session.open_time),
+        close_datetime: fmt_datetime(&target, &session.close_time),
+        is_active: session.is_active,
+    }
 }
 
 /// Source `submission_home`: only active sessions whose window is open now.
@@ -75,20 +97,7 @@ pub async fn index(_user: Authenticated<User>) -> laravel::Result<Page> {
             continue;
         }
         let target = session.target_date_at(today, now_time);
-        let overnight = session.open_time > session.close_time;
-        let open_date = if overnight {
-            target.yesterday().unwrap_or(target)
-        } else {
-            target
-        };
-        views.push(SessionView {
-            id: session.id,
-            title: session.title.clone(),
-            description: session.description.clone(),
-            target_date: fmt_date(&target),
-            open_datetime: fmt_datetime(&open_date, &session.open_time),
-            close_datetime: fmt_datetime(&target, &session.close_time),
-        });
+        views.push(session_view(session, target));
     }
     Ok(inertia::render("Instagram/Home", props! { sessions => views }))
 }
@@ -155,14 +164,8 @@ async fn submit_context(session_id: i64) -> laravel::Result<std::result::Result<
         .ok_or_else(|| laravel::abort(404))?;
     let (today, now_time) = now_parts();
     if !session.is_active || !session.is_open_at(now_time) {
-        let view = SessionView {
-            id: session.id,
-            title: session.title.clone(),
-            description: session.description.clone(),
-            target_date: String::new(),
-            open_datetime: String::new(),
-            close_datetime: String::new(),
-        };
+        let target = session.target_date_at(today, now_time);
+        let view = session_view(&session, target);
         return Ok(Err(inertia::render("Instagram/Closed", props! { session => view })));
     }
     let columns = SessionColumn::query()
@@ -215,14 +218,7 @@ async fn render_submit(user: &Authenticated<User>, ctx: &SubmitContext, errors: 
             is_required: c.is_required,
         })
         .collect();
-    let session = SessionView {
-        id: ctx.session.id,
-        title: ctx.session.title.clone(),
-        description: ctx.session.description.clone(),
-        target_date: fmt_date(&ctx.target),
-        open_datetime: String::new(),
-        close_datetime: String::new(),
-    };
+    let session = session_view(&ctx.session, ctx.target);
     Ok(inertia::render(
         "Instagram/Submit",
         props! { session, columns, methods, errors, has_existing_payments => !used.is_empty() },

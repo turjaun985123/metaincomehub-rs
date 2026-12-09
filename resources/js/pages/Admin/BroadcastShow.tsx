@@ -1,4 +1,4 @@
-import { router, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
 
 import AdminNav from '../../components/AdminNav';
@@ -48,45 +48,25 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
 
     return (
         <Layout>
+            <Head title="Admin · Broadcast" />
             <div className="mx-auto max-w-[760px] py-8">
-                <h1 className="mb-1 font-display text-2xl font-extrabold">
-                    Broadcast <span style={{ color: 'var(--accent)' }}>#{broadcast.id}</span>
+                <h1 className="adm-title" style={{ marginBottom: '0.25rem' }}>
+                    Broadcast <span>#{broadcast.id}</span>
                 </h1>
                 <AdminNav current="/admin/broadcast/" />
-                <p className="mb-6 text-sm" style={{ color: 'var(--muted)' }}>
+                <p className="adm-muted" style={{ marginBottom: '1.5rem' }}>
                     By {broadcast.sender} · {broadcast.created_at} · Status: {broadcast.status}
                     {active && ' · auto-refreshing'}
                 </p>
 
                 {flash?.error && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(239,68,68,0.1)',
-                            border: '1px solid rgba(239,68,68,0.3)',
-                            color: '#fca5a5',
-                        }}
-                    >
-                        {flash.error}
-                    </div>
+                    <div className="adm-error">{flash.error}</div>
                 )}
                 {flash?.status && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(0,230,138,0.08)',
-                            border: '1px solid rgba(0,230,138,0.3)',
-                            color: 'var(--accent)',
-                        }}
-                    >
-                        {flash.status}
-                    </div>
+                    <div className="adm-success">{flash.status}</div>
                 )}
 
-                <div
-                    className="mb-6 rounded-2xl p-5"
-                    style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                >
+                <div className="adm-card" style={{ marginBottom: '1.5rem' }}>
                     <div className="mb-1 text-xs font-semibold tracking-wide" style={{ color: 'var(--muted)' }}>
                         MESSAGE PREVIEW
                     </div>
@@ -122,12 +102,7 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
                     </div>
 
                     {broadcast.status === 'draft' && (
-                        <button
-                            type="button"
-                            onClick={() => router.post(`/admin/broadcast/${broadcast.id}/send/`)}
-                            className="mt-5 rounded-[10px] px-5 py-2.5 font-display text-sm font-bold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                        >
+                        <button type="button" onClick={() => router.post(`/admin/broadcast/${broadcast.id}/send/`)} className="adm-btn adm-btn-accent" style={{ marginTop: '1.25rem' }}>
                             <i className="fas fa-paper-plane mr-2" />
                             Confirm &amp; send to {broadcast.total_count} users
                         </button>
@@ -135,10 +110,7 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
                 </div>
 
                 <h2 className="mb-3 font-display text-lg font-bold">Delivery report</h2>
-                <div
-                    className="overflow-hidden rounded-2xl"
-                    style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                >
+                <div className="adm-card" style={{ padding: 0, overflow: 'hidden' }}>
                     {deliveries.map((d) => (
                         <div
                             key={d.id}

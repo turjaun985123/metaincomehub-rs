@@ -1,4 +1,4 @@
-import Layout from '../components/Layout';
+import { Head } from '@inertiajs/react';
 
 interface TelegramProfile {
     telegram_id: number;
@@ -13,34 +13,46 @@ interface Props {
     profile: TelegramProfile | null;
 }
 
-/** Source `home/banned.html`. */
+/** Source `home/banned.html` — standalone page (no site chrome). */
 export default function Banned({ profile }: Props) {
     return (
-        <Layout>
-            <div className="mx-auto max-w-xl py-14 text-center">
-                <div className="glass-card px-8 py-10">
-                    <i className="fas fa-ban mb-5 text-5xl text-red-400" />
-                    <h1 className="font-display text-2xl font-extrabold">Account Restricted</h1>
-                    <p className="mt-3 text-sm leading-relaxed text-[#6b7a99]">
-                        Your account has been restricted from using MetaIncomeHub.
+        <div className="banned-page">
+            <Head title="Account Restricted — MetaIncomeHub" />
+            <div className="page">
+                <div className="card">
+                    <div className="icon-circle">
+                        <i className="fas fa-ban" />
+                    </div>
+                    <h1 className="title">Account Restricted</h1>
+                    <p className="desc">
+                        Your account has been restricted and you cannot access MetaIncomeHub at this time.
                     </p>
-                    {profile ? (
-                        <div className="mt-6 space-y-3 text-left">
-                            <div>
-                                <p className="text-xs font-bold tracking-widest text-[#6b7a99] uppercase">Reason</p>
-                                <p className="mt-1 text-sm">{profile.ban_reason || 'No reason provided.'}</p>
-                            </div>
-                            {profile.banned_until ? (
-                                <p className="text-xs text-[#6b7a99]">Suspension ends: {profile.banned_until}</p>
-                            ) : (
-                                <p className="text-xs text-[#6b7a99]">
-                                    This restriction is permanent. Contact support if you believe this is a mistake.
-                                </p>
-                            )}
+
+                    {profile?.is_banned && (
+                        <div className="info-box">
+                            <p className="info-label">Reason</p>
+                            <p className="info-val">{profile.ban_reason || 'No reason provided.'}</p>
+                            <p className="info-muted" style={{ marginTop: '0.75rem' }}>
+                                {profile.banned_until ? (
+                                    <>
+                                        <i className="far fa-clock" /> Until {profile.banned_until}
+                                    </>
+                                ) : (
+                                    <>
+                                        <i className="fas fa-lock" /> Permanent
+                                    </>
+                                )}
+                            </p>
                         </div>
-                    ) : null}
+                    )}
+
+                    <p className="desc" style={{ marginBottom: 0 }}>
+                        If you believe this is a mistake, please contact support.
+                    </p>
                 </div>
+
+                <div className="page-footer">MetaIncomeHub · Telegram Mini App</div>
             </div>
-        </Layout>
+        </div>
     );
 }

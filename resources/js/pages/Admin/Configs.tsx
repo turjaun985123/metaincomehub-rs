@@ -1,4 +1,4 @@
-import { router, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AdminNav from '../../components/AdminNav';
@@ -23,18 +23,9 @@ interface Props {
     sessions: Array<{ id: number; title: string }>;
 }
 
-const inputStyle: React.CSSProperties = {
-    background: '#0a0e17',
-    border: '1px solid var(--border)',
-    color: 'var(--fg)',
-};
-
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
-        <section
-            className="mb-6 rounded-2xl p-5"
-            style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-        >
+        <section className="adm-card" style={{ marginBottom: '1.5rem' }}>
             <h2 className="mb-4 font-display text-lg font-bold">{title}</h2>
             {children}
         </section>
@@ -65,11 +56,7 @@ function RowList({
                     </button>
                 </div>
             ))}
-            {rows.length === 0 && (
-                <p className="text-sm" style={{ color: 'var(--muted)' }}>
-                    None yet.
-                </p>
-            )}
+            {rows.length === 0 && <p className="adm-muted">None yet.</p>}
         </div>
     );
 }
@@ -84,8 +71,8 @@ function AddRow({ fields, submitPath }: { fields: Array<[string, string]>; submi
                     value={values[name] ?? ''}
                     onChange={(e) => setValues((v) => ({ ...v, [name]: e.target.value }))}
                     placeholder={placeholder}
-                    className="min-w-32 flex-1 rounded-lg px-3 py-2 text-sm outline-none"
-                    style={inputStyle}
+                    className="adm-input"
+                    style={{ minWidth: '8rem', flex: 1, padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                 />
             ))}
             <button
@@ -94,8 +81,8 @@ function AddRow({ fields, submitPath }: { fields: Array<[string, string]>; submi
                     router.post(submitPath, values);
                     setValues({});
                 }}
-                className="rounded-lg px-3.5 py-2 text-sm font-semibold"
-                style={{ background: 'var(--accent)', color: '#0a0e17' }}
+                className="adm-btn adm-btn-accent"
+                style={{ padding: '0.5rem 1rem', fontSize: '0.88rem' }}
             >
                 Add
             </button>
@@ -120,22 +107,14 @@ export default function AdminConfigs(props: Props) {
 
     return (
         <Layout>
+            <Head title="Admin · Configs" />
             <div className="mx-auto max-w-[760px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    Admin · <span style={{ color: 'var(--accent)' }}>Configs</span>
+                <h1 className="adm-title">
+                    Admin · <span>Configs</span>
                 </h1>
                 <AdminNav current="/admin/configs/" />
                 {flash?.status && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(0,230,138,0.08)',
-                            border: '1px solid rgba(0,230,138,0.3)',
-                            color: 'var(--accent)',
-                        }}
-                    >
-                        {flash.status}
-                    </div>
+                    <div className="adm-success">{flash.status}</div>
                 )}
 
                 <Section title="Bot Start Message">
@@ -143,16 +122,14 @@ export default function AdminConfigs(props: Props) {
                         value={startText}
                         onChange={(e) => setStartText(e.target.value)}
                         rows={4}
-                        className="mb-3 w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                        style={inputStyle}
+                        className="adm-textarea" style={{ marginBottom: '0.75rem' }}
                     />
                     <div className="flex gap-2">
                         <input
                             value={startButton}
                             onChange={(e) => setStartButton(e.target.value)}
                             placeholder="Button text"
-                            className="flex-1 rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ flex: 1 }}
                         />
                         <button
                             type="button"
@@ -162,8 +139,7 @@ export default function AdminConfigs(props: Props) {
                                     button_text: startButton,
                                 })
                             }
-                            className="rounded-[10px] px-4 py-2 text-sm font-semibold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
+                            className="adm-btn adm-btn-accent"
                         >
                             Save
                         </button>
@@ -176,14 +152,12 @@ export default function AdminConfigs(props: Props) {
                             value={botLink}
                             onChange={(e) => setBotLink(e.target.value)}
                             placeholder="https://t.me/yourbot"
-                            className="flex-1 rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ flex: 1 }}
                         />
                         <button
                             type="button"
                             onClick={() => router.post('/admin/configs/required/', { bot_link: botLink })}
-                            className="rounded-[10px] px-4 py-2 text-sm font-semibold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
+                            className="adm-btn adm-btn-accent"
                         >
                             Save
                         </button>
@@ -195,30 +169,26 @@ export default function AdminConfigs(props: Props) {
                         value={about.title}
                         onChange={(e) => setAbout({ ...about, title: e.target.value })}
                         placeholder="Title"
-                        className="mb-2 w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                        style={inputStyle}
+                        className="adm-textarea" style={{ marginBottom: '0.5rem' }}
                     />
                     <textarea
                         value={about.content}
                         onChange={(e) => setAbout({ ...about, content: e.target.value })}
                         rows={4}
                         placeholder="Content"
-                        className="mb-2 w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                        style={inputStyle}
+                        className="adm-textarea" style={{ marginBottom: '0.5rem' }}
                     />
                     <div className="flex gap-2">
                         <input
                             value={about.icon_class}
                             onChange={(e) => setAbout({ ...about, icon_class: e.target.value })}
                             placeholder="Icon class (fas fa-info-circle)"
-                            className="flex-1 rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ flex: 1 }}
                         />
                         <button
                             type="button"
                             onClick={() => router.post('/admin/configs/about/', about)}
-                            className="rounded-[10px] px-4 py-2 text-sm font-semibold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
+                            className="adm-btn adm-btn-accent"
                         >
                             Save
                         </button>
@@ -334,8 +304,8 @@ export default function AdminConfigs(props: Props) {
                         <select
                             value={report.session_id}
                             onChange={(e) => setReport({ ...report, session_id: e.target.value })}
-                            className="rounded-lg px-3 py-2 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-select"
+                            style={{ width: 'auto', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         >
                             <option value="">Session…</option>
                             {props.sessions.map((s) => (
@@ -348,28 +318,25 @@ export default function AdminConfigs(props: Props) {
                             type="date"
                             value={report.target_date}
                             onChange={(e) => setReport({ ...report, target_date: e.target.value })}
-                            className="rounded-lg px-3 py-2 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ width: 'auto', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         />
                         <input
                             value={report.ok_list_file_name}
                             onChange={(e) => setReport({ ...report, ok_list_file_name: e.target.value })}
                             placeholder="OK list file name"
-                            className="flex-1 rounded-lg px-3 py-2 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ flex: 1, padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         />
                         <input
                             value={report.total_ok_usernames}
                             onChange={(e) => setReport({ ...report, total_ok_usernames: e.target.value })}
                             placeholder="Total OK"
-                            className="w-24 rounded-lg px-3 py-2 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ width: '6.5rem', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         />
                         <button
                             type="button"
                             onClick={() => router.post('/admin/configs/reports/', report)}
-                            className="rounded-lg px-3.5 py-2 text-sm font-semibold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
+                            className="adm-btn adm-btn-accent"
+                            style={{ padding: '0.5rem 1rem', fontSize: '0.88rem' }}
                         >
                             Mark processed
                         </button>

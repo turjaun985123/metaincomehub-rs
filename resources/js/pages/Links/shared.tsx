@@ -18,79 +18,64 @@ export interface ChannelItem {
     icon_class: string;
 }
 
+/** Card markup carried over from the original alllinks templates
+ * (links.html / apk_links.html / work_methods.html / channel_links.html);
+ * the classes live in resources/css/app.css (.links-wrap scope). */
+
 export function ApkCard({ item }: { item: ApkItem }) {
     return (
-        <a
-            href={item.apk_link}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-3 rounded-2xl p-4"
-            style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'inherit' }}
-        >
-            <span
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl"
-                style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}
-            >
-                <i className="fab fa-android" />
-            </span>
-            <span className="min-w-0 flex-1">
-                <span className="block truncate font-display font-bold">{item.app_name}</span>
-                <span className="block text-xs" style={{ color: 'var(--muted)' }}>
-                    Download APK
-                </span>
-            </span>
-            <i className="fas fa-download" style={{ color: 'var(--accent)' }} />
-        </a>
+        <div className="link-card">
+            <div className="icon-wrap">
+                <i className="fas fa-download" />
+            </div>
+            <div className="info">
+                <div className="name">{item.app_name}</div>
+            </div>
+            <a href={item.apk_link} target="_blank" rel="noopener noreferrer" className="action-btn">
+                <i className="fas fa-download" /> Download
+            </a>
+        </div>
     );
 }
 
 export function MethodCard({ item }: { item: MethodItem }) {
     return (
-        <a
-            href={item.video_link}
-            target="_blank"
-            rel="noreferrer"
-            className="block overflow-hidden rounded-2xl"
-            style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'inherit' }}
-        >
-            {item.thumbnail_url && (
-                <img
-                    src={item.thumbnail_url}
-                    alt={item.title}
-                    loading="lazy"
-                    className="aspect-video w-full object-cover"
-                />
-            )}
-            <span className="block p-4 font-display text-sm font-bold">{item.title}</span>
-        </a>
+        <div className="method-card">
+            <div className="method-body">
+                {item.thumbnail_url ? (
+                    <img src={item.thumbnail_url} alt={item.title} className="thumb" loading="lazy" />
+                ) : (
+                    <div className="no-thumb">
+                        <i className="fas fa-play" />
+                    </div>
+                )}
+                <div className="method-info">
+                    <div className="name">{item.title}</div>
+                    <a href={item.video_link} target="_blank" rel="noopener noreferrer" className="watch-btn">
+                        <i className="fas fa-play" /> Watch Video
+                    </a>
+                </div>
+            </div>
+        </div>
     );
 }
 
 export function ChannelCard({ item }: { item: ChannelItem }) {
     return (
-        <a
-            href={item.link}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-3 rounded-2xl p-4"
-            style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'inherit' }}
-        >
-            <span
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl"
-                style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}
-            >
+        <div className="link-card">
+            <div className="icon-wrap">
                 <i className={item.icon_class} />
-            </span>
-            <span className="min-w-0 flex-1 truncate font-display font-bold">{item.channel_name}</span>
-            <i className="fas fa-arrow-up-right-from-square text-sm" style={{ color: 'var(--accent)' }} />
-        </a>
+            </div>
+            <div className="info">
+                <div className="name">{item.channel_name}</div>
+            </div>
+            <a href={item.link} target="_blank" rel="noopener noreferrer" className="action-btn">
+                <i className="fas fa-arrow-right" /> Join
+            </a>
+        </div>
     );
 }
 
 export function EmptyNote({ text }: { text: string }) {
-    return (
-        <p className="py-4 text-center text-sm" style={{ color: 'var(--muted)' }}>
-            {text}
-        </p>
-    );
+    return <p className="empty">{text}</p>;
 }

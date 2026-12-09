@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
 import AdminNav from '../../components/AdminNav';
@@ -52,24 +52,21 @@ export default function AdminPickDate({ session, today, mode }: Props) {
 
     return (
         <Layout>
+            <Head title="Admin · Session" />
             <div className="mx-auto max-w-[560px] py-8">
-                <h1 className="mb-1 font-display text-2xl font-extrabold">
-                    {mode === 'download' ? 'Download Submissions' : 'Process Report'} —{' '}
-                    <span style={{ color: 'var(--accent)' }}>{session.title}</span>
+                <h1 className="adm-title" style={{ marginBottom: '0.25rem' }}>
+                    {mode === 'download' ? 'Download Submissions' : 'Process Report'} — <span>{session.title}</span>
                 </h1>
                 <AdminNav current="/admin/sessions/" />
-                <div
-                    className="rounded-2xl p-5"
-                    style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                >
+                <div className="adm-card">
                     <label className="mb-4 block text-sm font-semibold">
                         Target date
                         <input
                             type="date"
                             value={date}
                             onChange={(e) => setDate(e.target.value)}
-                            className="mt-1.5 w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                            style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
+                            className="adm-input"
+                            style={{ marginTop: '0.4rem' }}
                         />
                     </label>
                     {mode === 'report' && (
@@ -79,18 +76,12 @@ export default function AdminPickDate({ session, today, mode }: Props) {
                                 ref={fileRef}
                                 type="file"
                                 accept=".txt,.xlsx"
-                                className="mt-1.5 w-full rounded-[10px] px-3.5 py-2.5 text-sm"
-                                style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
+                                className="adm-input"
+                                style={{ marginTop: '0.4rem' }}
                             />
                         </label>
                     )}
-                    <button
-                        type="button"
-                        disabled={busy}
-                        onClick={mode === 'download' ? download : processReport}
-                        className="rounded-[10px] px-5 py-2.5 font-display text-sm font-bold"
-                        style={{ background: 'var(--accent)', color: '#0a0e17', opacity: busy ? 0.5 : 1 }}
-                    >
+                    <button type="button" disabled={busy} onClick={mode === 'download' ? download : processReport} className="adm-btn adm-btn-accent">
                         {mode === 'download' ? (
                             <>
                                 <i className="fas fa-download mr-2" /> Download Excel

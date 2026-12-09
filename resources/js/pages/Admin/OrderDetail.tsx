@@ -1,9 +1,10 @@
-import { router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AdminNav from '../../components/AdminNav';
 import Layout from '../../components/Layout';
 import type { AdminOrder } from './Orders';
+import { CopyChip } from './Orders';
 
 interface Payment {
     method_name: string;
@@ -22,10 +23,16 @@ function xsrfToken(): string {
     return match ? decodeURIComponent(match[1]) : '';
 }
 
-/** Admin order detail — the source change form's order card. */
+const STATUS_LABEL: Record<string, string> = {
+    pending: 'Pending',
+    approved: 'Approved',
+    cancelled: 'Cancelled',
+};
+
+/** Admin order detail — the source change form's order card
+ * (coins/templates/admin/coins/order/_order_card.html). */
 export default function AdminOrderDetail({ order, payments, screenshot_url }: Props) {
     const [busy, setBusy] = useState(false);
-    const [copied, setCopied] = useState('');
 
     const quick = async (action: 'approve' | 'cancel') => {
         setBusy(true);
@@ -43,109 +50,119 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
         setBusy(false);
     };
 
-    const copy = (value: string) => {
-        void navigator.clipboard.writeText(value);
-        setCopied(value);
-        setTimeout(() => setCopied(''), 1500);
-    };
-
     return (
         <Layout>
-            <div className="mx-auto max-w-[680px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    Order <span style={{ color: 'var(--accent)' }}>#{order.order_id}</span>
+            <Head title={`Admin · Order #${order.order_id}`} />
+            <div className="admin-orders mx-auto max-w-[680px] py-8">
+                <h1 className="adm-title">
+                    Order <span>#{order.order_id}</span>
                 </h1>
                 <AdminNav current="/admin/orders/" />
 
-                <div
-                    className="rounded-2xl p-5"
-                    style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                >
-                    {screenshot_url && (
-                        <img
-                            src={screenshot_url}
-                            alt="Order screenshot"
-                            className="mb-4 w-full max-w-[320px] rounded-[10px]"
-                            style={{ border: '2px solid var(--border)' }}
-                        />
-                    )}
-                    <div className="flex flex-col gap-2 text-sm" style={{ color: 'var(--muted)' }}>
-                        <span>
-                            User: <b style={{ color: 'var(--fg)' }}>{order.username}</b>
+                <div className={`order-card is-${order.status}`}>
+                    <div className="order-card-header">
+                        <div className="order-id-wrap">
+                            <div className="order-id-label">Order</div>
+                            <div className="order-id-num">#{order.order_id}</div>
+                        </div>
+                        <span className={`status-badge status-${order.status}`}>
+                            {STATUS_LABEL[order.status] ?? order.status}
                         </span>
-                        <span>
-                            Coin: <b style={{ color: 'var(--fg)' }}>{order.coin_name}</b>
-                        </span>
-                        <span>
-                            Amount: <b style={{ color: 'var(--fg)' }}>{order.amount_k}</b> · Total:{' '}
-                            <b style={{ color: 'var(--fg)' }}>৳{order.total_amount}</b>
-                        </span>
-                        <span>
-                            Status: <b style={{ color: 'var(--fg)' }}>{order.status}</b> · {order.created_at}
-                        </span>
-                        {order.sender_token && (
-                            <span>
-                                Sender token:{' '}
-                                <code
-                                    className="rounded-md px-2 py-0.5 text-xs"
-                                    style={{ background: 'rgba(139,92,246,0.15)', color: '#a78bfa' }}
-                                >
-                                    {order.sender_token}
-                                </code>
-                            </span>
-                        )}
                     </div>
 
-                    {payments.length > 0 && (
-                        <div className="mt-4 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
-                            <div className="mb-2 font-display font-bold">Payments</div>
-                            {payments.map((p, i) => (
-                                <div key={i} className="mb-1.5 flex items-center gap-2.5 text-sm">
-                                    <span className="font-semibold" style={{ color: 'var(--muted)' }}>
-                                        {p.method_name}:
-                                    </span>
-                                    <code
-                                        className="rounded-md px-2.5 py-1 text-sm tracking-wider"
-                                        style={{ background: 'rgba(255,255,255,0.06)' }}
-                                    >
-                                        {p.user_number}
-                                    </code>
-                                    <button
-                                        type="button"
-                                        onClick={() => copy(p.user_number)}
-                                        className="rounded-md px-2.5 py-1 text-xs font-semibold"
-                                        style={{ background: '#3b82f6', color: '#fff' }}
-                                    >
-                                        {copied === p.user_number ? 'Copied!' : 'Copy'}
-                                    </button>
-                                    <span style={{ color: 'var(--muted)' }}>৳{p.amount}</span>
-                                </div>
-                            ))}
+                    {screenshot_url ? (
+                        <div style={{ background: 'var(--surface2)', textAlign: 'center' }}>
+                            <img
+                                src={screenshot_url}
+                                alt="Order screenshot"
+                                style={{ maxWidth: '320px', width: '100%', display: 'inline-block' }}
+                            />
+                        </div>
+                    ) : (
+                        <div className="no-screenshot-placeholder">
+                            <i className="fas fa-file" /> No screenshot
                         </div>
                     )}
 
-                    {order.status === 'pending' && (
-                        <div className="mt-5 flex gap-2">
-                            <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => quick('approve')}
-                                className="rounded-lg px-4 py-2 text-sm font-semibold"
-                                style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                            >
-                                <i className="fas fa-check mr-1.5" /> Approve
-                            </button>
-                            <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => quick('cancel')}
-                                className="rounded-lg px-4 py-2 text-sm font-semibold"
-                                style={{ background: 'rgba(239,68,68,0.12)', color: '#f87171' }}
-                            >
-                                <i className="fas fa-xmark mr-1.5" /> Cancel
-                            </button>
+                    <div className="order-card-body">
+                        <div className="order-row">
+                            <span className="order-row-label">Telegram</span>
+                            <span className="order-row-val">
+                                <a
+                                    className="tg-link"
+                                    href={`https://t.me/${order.username.replace(/^@/, '')}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    {order.username}
+                                </a>
+                            </span>
                         </div>
-                    )}
+                        {order.sender_token && (
+                            <div className="order-row">
+                                <span className="order-row-label">Sender / Token</span>
+                                <span className="order-row-val">
+                                    <CopyChip
+                                        text={order.sender_token}
+                                        display={order.sender_token}
+                                        className="number-chip"
+                                        style={{ background: '#ede9fe', color: '#6d28d9', fontWeight: 700 }}
+                                    />
+                                </span>
+                            </div>
+                        )}
+                        <div className="order-row">
+                            <span className="order-row-label">Coin</span>
+                            <span className="order-row-val">{order.coin_name}</span>
+                        </div>
+                        <div className="order-row">
+                            <span className="order-row-label">Amount</span>
+                            <span className="order-row-val">{order.amount_k}</span>
+                        </div>
+                        <div className="order-row">
+                            <span className="order-row-label">Payment</span>
+                            <span className="order-row-val" style={{ flex: 1 }}>
+                                {payments.length > 0 ? (
+                                    payments.map((p, i) => (
+                                        <div key={i} className="number-row">
+                                            <span className="method-label-sm">{p.method_name}</span>
+                                            <CopyChip text={p.user_number} display={p.user_number} className="number-chip" />
+                                            <span style={{ color: 'var(--muted)', fontSize: '12px' }}>৳{p.amount}</span>
+                                        </div>
+                                    ))
+                                ) : (
+                                    <span style={{ color: 'var(--muted)', fontStyle: 'italic', fontSize: '12px' }}>
+                                        None recorded
+                                    </span>
+                                )}
+                            </span>
+                        </div>
+                        <div className="order-row">
+                            <span className="order-row-label">Total</span>
+                            <span className="order-row-val">
+                                <CopyChip text={order.total_amount} display={`৳ ${order.total_amount}`} className="amount-chip" />
+                            </span>
+                        </div>
+                        <div className="order-row">
+                            <span className="order-row-label">Date</span>
+                            <span className="order-row-val" style={{ color: 'var(--muted)', fontSize: '12px' }}>
+                                {order.created_at}
+                            </span>
+                        </div>
+                    </div>
+
+                    <div className="card-actions">
+                        {order.status !== 'approved' && (
+                            <button type="button" disabled={busy} className="btn-approve" onClick={() => quick('approve')}>
+                                <i className="fas fa-check-circle" /> Approve
+                            </button>
+                        )}
+                        {order.status !== 'cancelled' && (
+                            <button type="button" disabled={busy} className="btn-cancel" onClick={() => quick('cancel')}>
+                                <i className="fas fa-circle-xmark" /> Cancel
+                            </button>
+                        )}
+                    </div>
                 </div>
             </div>
         </Layout>

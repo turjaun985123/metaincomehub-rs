@@ -1,7 +1,7 @@
-import { router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
-import Layout from '../../components/Layout';
+import Layout, { type SharedTelegramUser } from '../../components/Layout';
 
 interface Column {
     id: number;
@@ -19,141 +19,261 @@ interface Method {
 }
 
 interface Props {
-    session: { id: number; title: string; description: string; target_date: string };
+    session: {
+        id: number;
+        title: string;
+        description: string;
+        target_date: string;
+        open_datetime: string;
+        close_datetime: string;
+    };
     columns: Column[];
     methods: Method[];
     errors: string[];
     has_existing_payments: boolean;
 }
 
-/** Instagram work — Excel submission form (source submit.html). */
+/** Instagram work — Excel submission form (source instagram_work/submit.html).
+ * Markup and classes are the template's own (see resources/css/app.css);
+ * the identity block reads the shared telegram_user prop (the original's
+ * unauthenticated username input is unreachable behind the RS gate — the
+ * server derives identity from the session). */
 export default function InstagramSubmit({ session, columns, methods, errors, has_existing_payments }: Props) {
+    const { telegram_user } = usePage<{ telegram_user: SharedTelegramUser | null }>().props;
     const [idCount, setIdCount] = useState('');
     const [selected, setSelected] = useState<number[]>([]);
+    const [fileName, setFileName] = useState('');
     const [busy, setBusy] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
+
+    const requiredCount = columns.filter((c) => c.is_required).length;
+    const optionalCount = columns.length - requiredCount;
+    const ready = fileName !== '' && selected.length > 0;
 
     const toggle = (id: number, disabled: boolean) => {
         if (disabled) return;
         setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     };
 
-    const submit = () => {
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
         const file = fileRef.current?.files?.[0];
         const data = new FormData();
         data.append('id_count', idCount);
         if (file) data.append('excel_file', file);
         data.append('saved_method_ids', JSON.stringify(selected));
         setBusy(true);
+        window.dispatchEvent(new CustomEvent('mih:loader-show', { detail: { message: 'Submitting...' } }));
         router.post(`/instagram-work/submit/${session.id}/`, data, {
             forceFormData: true,
-            onFinish: () => setBusy(false),
+            onFinish: () => {
+                setBusy(false);
+                window.dispatchEvent(new CustomEvent('mih:loader-hide'));
+            },
         });
     };
 
+    const reqRow = (done: boolean, text: string) => (
+        <div className={`req-row ${done ? 'req-done' : 'req-pending'}`}>
+            <span className="req-icon">
+                <i className={`fas ${done ? 'fa-check-circle' : 'fa-circle'}`} />
+            </span>
+            <span className="req-text">{text}</span>
+        </div>
+    );
+
     return (
         <Layout>
-            <div className="mx-auto max-w-[640px] py-8">
-                <h1 className="mb-1 font-display text-2xl font-extrabold">{session.title}</h1>
-                <p className="mb-6 text-sm" style={{ color: 'var(--muted)' }}>
-                    Target date: <strong style={{ color: 'var(--fg)' }}>{session.target_date}</strong> · Upload your
-                    Excel file with the columns below.
-                </p>
-
-                {errors.length > 0 && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(239,68,68,0.1)',
-                            border: '1px solid rgba(239,68,68,0.3)',
-                            color: '#fca5a5',
-                            whiteSpace: 'pre-wrap',
-                        }}
-                    >
-                        {errors.join('\n')}
-                    </div>
-                )}
-
-                <div
-                    className="mb-5 rounded-2xl p-5"
-                    style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                >
-                    <div className="mb-4">
-                        <label className="mb-1.5 block text-sm font-semibold">ID Count</label>
-                        <input
-                            type="number"
-                            min={1}
-                            value={idCount}
-                            onChange={(e) => setIdCount(e.target.value)}
-                            placeholder="Number of IDs"
-                            className="w-full rounded-[10px] px-4 py-2.5 text-sm outline-none"
-                            style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
-                        />
-                    </div>
-                    <div className="mb-4">
-                        <label className="mb-1.5 block text-sm font-semibold">Upload Excel File (.xlsx / .xls)</label>
-                        <input
-                            ref={fileRef}
-                            type="file"
-                            accept=".xlsx,.xls"
-                            className="w-full rounded-[10px] px-4 py-2.5 text-sm"
-                            style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
-                        />
-                    </div>
-                    {columns.length > 0 && (
-                        <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                            Columns: {columns.map((c) => `${c.label}${c.is_required ? ' *' : ''}`).join(' · ')}
-                        </div>
-                    )}
+            <Head title={`Submit — ${session.title} | MetaIncomeHub`} />
+            <div className="submit-wrap">
+                <div className="submit-header">
+                    <Link href="/instagram-work/" className="back-link">
+                        <i className="fas fa-arrow-left text-xs" /> Back to sessions
+                    </Link>
+                    <h2>{session.title}</h2>
+                    <p>Fill in the form and upload your Excel file to submit.</p>
                 </div>
 
-                {methods.length > 0 && (
-                    <div
-                        className="mb-5 rounded-2xl p-5"
-                        style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                    >
-                        <div className="mb-1 font-display font-bold">Payment Methods</div>
-                        {has_existing_payments && (
-                            <p className="mb-3 text-xs" style={{ color: 'var(--muted)' }}>
-                                Methods already used today are disabled.
-                            </p>
-                        )}
-                        <div className="flex flex-col gap-2">
-                            {methods.map((m) => (
-                                <label
-                                    key={m.id}
-                                    className="flex items-center gap-3 rounded-[10px] px-3 py-2 text-sm"
-                                    style={{
-                                        background: 'rgba(255,255,255,0.03)',
-                                        opacity: m.disabled ? 0.45 : 1,
-                                        cursor: m.disabled ? 'not-allowed' : 'pointer',
-                                    }}
-                                >
-                                    <input
-                                        type="checkbox"
-                                        disabled={m.disabled}
-                                        checked={selected.includes(m.id)}
-                                        onChange={() => toggle(m.id, m.disabled)}
-                                    />
-                                    <span className="flex-1">
-                                        {m.name} — {m.account_number}
-                                    </span>
-                                    {m.disabled && <span className="text-xs">Used today</span>}
-                                </label>
+                {session.description && <div className="session-description-submit">{session.description}</div>}
+
+                <div className="session-info-bar">
+                    <span>
+                        <i className="fas fa-calendar-day" style={{ color: 'var(--accent)' }} /> Target Date:{' '}
+                        <strong>{session.target_date}</strong>
+                    </span>
+                    <span>
+                        <i className="fas fa-clock" style={{ color: 'var(--accent)' }} /> Opens: {session.open_datetime}
+                    </span>
+                    <span>
+                        <i className="fas fa-clock" style={{ color: 'var(--muted)' }} /> Closes: {session.close_datetime}
+                    </span>
+                </div>
+
+                {columns.length > 0 && (
+                    <div className="col-spec">
+                        <h4>
+                            <i className="fas fa-table" style={{ color: 'var(--accent)', marginRight: '0.4rem' }} />
+                            Expected Excel Columns
+                        </h4>
+                        <div className="col-tags">
+                            {columns.map((col, index) => (
+                                <span key={col.id} className={`col-tag ${col.is_required ? 'required' : 'optional'}`}>
+                                    Col {index + 1}: {col.label}
+                                    {!col.is_required && ' (optional)'}
+                                </span>
                             ))}
                         </div>
+                        <p style={{ marginTop: '0.65rem', color: 'var(--muted)', fontSize: '0.78rem' }}>
+                            Your file must have at least {requiredCount} column(s).
+                            {optionalCount > 0 && ` Optional: ${optionalCount} more column(s) accepted.`}
+                        </p>
                     </div>
                 )}
 
-                <button
-                    type="button"
-                    disabled={busy}
-                    onClick={submit}
-                    className="w-full rounded-[10px] py-3 font-display text-sm font-bold"
-                    style={{ background: 'var(--accent)', color: '#0a0e17', opacity: busy ? 0.5 : 1 }}
-                >
-                    <i className="fas fa-upload mr-2" /> Submit File
-                </button>
+                {errors.length > 0 && (
+                    <div className="error-box">
+                        <h4>
+                            <i className="fas fa-triangle-exclamation" /> Problems with your file
+                        </h4>
+                        <ul>
+                            {errors.map((err) => (
+                                <li key={err}>{err}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+
+                <div className="form-card">
+                    <form onSubmit={submit}>
+                        <div className="form-group">
+                            <label className="form-label">Your Telegram Account</label>
+                            {telegram_user && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 0' }}>
+                                    <div
+                                        style={{
+                                            width: '44px',
+                                            height: '44px',
+                                            borderRadius: '50%',
+                                            background: 'var(--accent)',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            fontWeight: 700,
+                                            fontSize: '18px',
+                                            color: 'var(--bg)',
+                                        }}
+                                    >
+                                        {telegram_user.first_name?.[0] ?? '?'}
+                                    </div>
+                                    <div>
+                                        <div style={{ fontWeight: 600, color: 'var(--fg)' }}>
+                                            {telegram_user.first_name}
+                                            {telegram_user.last_name ? ` ${telegram_user.last_name}` : ''}
+                                        </div>
+                                        <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
+                                            {telegram_user.username
+                                                ? `@${telegram_user.username}`
+                                                : `tg:${telegram_user.telegram_id}`}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="form-group">
+                            <label className="form-label">
+                                Payment Methods
+                                {has_existing_payments && (
+                                    <span
+                                        style={{
+                                            color: 'var(--accent)',
+                                            fontSize: '0.75rem',
+                                            fontWeight: 500,
+                                            textTransform: 'none',
+                                            marginLeft: '0.5rem',
+                                        }}
+                                    >
+                                        <i className="fas fa-check" /> Already submitted today
+                                    </span>
+                                )}
+                            </label>
+
+                            {methods.length > 0 ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                                    {methods.map((m) => (
+                                        <label
+                                            key={m.id}
+                                            className={`saved-method-item${m.disabled ? ' is-disabled' : ''}`}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                disabled={m.disabled}
+                                                checked={selected.includes(m.id)}
+                                                onChange={() => toggle(m.id, m.disabled)}
+                                            />
+                                            <span className="sm-name">{m.name}</span>
+                                            <code>{m.account_number}</code>
+                                        </label>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p style={{ color: 'var(--muted)', fontSize: '0.85rem', marginTop: '0.5rem' }}>
+                                    No saved payment methods.{' '}
+                                    <Link href="/payments/settings/" style={{ color: 'var(--accent)' }}>
+                                        Add one in Settings
+                                    </Link>
+                                    .
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="form-group">
+                            <label className="form-label">ID Count</label>
+                            <input
+                                type="number"
+                                min={1}
+                                value={idCount}
+                                onChange={(e) => setIdCount(e.target.value)}
+                                className="form-input"
+                            />
+                        </div>
+
+                        <div className="form-group">
+                            <label className="form-label">Excel File (.xlsx / .xls)</label>
+                            <label className="form-file-label" htmlFor="ig-excel-file">
+                                <span className="file-icon">
+                                    <i className="fas fa-folder-open" />
+                                </span>
+                                <span className="file-text">
+                                    <strong>Click to choose file</strong> or drag and drop
+                                    <br />
+                                    Only .xlsx and .xls files accepted
+                                </span>
+                            </label>
+                            <input
+                                ref={fileRef}
+                                id="ig-excel-file"
+                                type="file"
+                                accept=".xlsx,.xls"
+                                className="form-file"
+                                onChange={(e) => setFileName(e.target.files?.[0]?.name ?? '')}
+                            />
+                            <p className="file-selected-name">{fileName ? `✓ ${fileName}` : ''}</p>
+                        </div>
+
+                        <button type="submit" className="btn-submit-form" disabled={busy || !ready}>
+                            <i className="fas fa-paper-plane text-sm" style={{ marginRight: '0.25rem' }} /> Submit
+                        </button>
+
+                        <div className="submit-reqs">
+                            <p className="submit-reqs-title">
+                                <i className="fas fa-tasks" /> Complete to submit
+                            </p>
+                            {reqRow(fileName !== '', 'Upload Excel file')}
+                            {reqRow(selected.length > 0, 'Select a payment method')}
+                        </div>
+                    </form>
+                </div>
             </div>
         </Layout>
     );

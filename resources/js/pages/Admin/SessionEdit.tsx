@@ -1,4 +1,4 @@
-import { router, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AdminNav from '../../components/AdminNav';
@@ -29,12 +29,6 @@ interface SessionForm {
     tiers: Tier[];
 }
 
-const inputStyle: React.CSSProperties = {
-    background: '#0a0e17',
-    border: '1px solid var(--border)',
-    color: 'var(--fg)',
-};
-
 /** Admin session create/edit with column + pricing-tier inlines. */
 export default function AdminSessionEdit({ session }: { session: SessionForm }) {
     const page = usePage();
@@ -62,44 +56,31 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
 
     return (
         <Layout>
+            <Head title="Admin · Session" />
             <div className="mx-auto max-w-[680px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    {form.id ? 'Edit' : 'New'} <span style={{ color: 'var(--accent)' }}>Session</span>
+                <h1 className="adm-title">
+                    {form.id ? 'Edit' : 'New'} <span>Session</span>
                 </h1>
                 <AdminNav current="/admin/sessions/" />
                 {flash?.error && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(239,68,68,0.1)',
-                            border: '1px solid rgba(239,68,68,0.3)',
-                            color: '#fca5a5',
-                        }}
-                    >
-                        {flash.error}
-                    </div>
+                    <div className="adm-error">{flash.error}</div>
                 )}
-                <div
-                    className="flex flex-col gap-4 rounded-2xl p-5"
-                    style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                >
-                    <label className="text-sm font-semibold">
+                <div className="adm-card flex flex-col gap-4">
+                    <label style={{ fontSize: '0.9rem', fontWeight: 600 }}>
                         Title
                         <input
                             value={form.title}
                             onChange={(e) => set('title', e.target.value)}
-                            className="mt-1.5 w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ marginTop: '0.4rem' }}
                         />
                     </label>
-                    <label className="text-sm font-semibold">
+                    <label style={{ fontSize: '0.9rem', fontWeight: 600 }}>
                         Description
                         <textarea
                             value={form.description}
                             onChange={(e) => set('description', e.target.value)}
                             rows={2}
-                            className="mt-1.5 w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none"
-                            style={inputStyle}
+                            className="adm-input" style={{ marginTop: '0.4rem' }}
                         />
                     </label>
                     <div className="flex flex-wrap gap-5 text-sm">
@@ -109,8 +90,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                 type="time"
                                 value={form.open_time}
                                 onChange={(e) => set('open_time', e.target.value)}
-                                className="rounded-lg px-2.5 py-1.5 outline-none"
-                                style={inputStyle}
+                                className="adm-input" style={{ width: 'auto', padding: '0.4rem 0.6rem' }}
                             />
                         </label>
                         <label className="flex items-center gap-2">
@@ -119,8 +99,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                 type="time"
                                 value={form.close_time}
                                 onChange={(e) => set('close_time', e.target.value)}
-                                className="rounded-lg px-2.5 py-1.5 outline-none"
-                                style={inputStyle}
+                                className="adm-input" style={{ width: 'auto', padding: '0.4rem 0.6rem' }}
                             />
                         </label>
                         <label className="flex items-center gap-2">
@@ -150,8 +129,8 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                         },
                                     ])
                                 }
-                                className="rounded-lg px-3 py-1 text-xs font-semibold"
-                                style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}
+                                className="adm-btn"
+                                style={{ background: 'var(--accent-dim)', color: 'var(--accent)', padding: '0.3rem 0.8rem', fontSize: '0.78rem' }}
                             >
                                 + Add column
                             </button>
@@ -167,8 +146,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                             form.columns.map((c, j) => (j === i ? { ...c, label: e.target.value } : c)),
                                         )
                                     }
-                                    className="w-32 rounded-lg px-2.5 py-1.5 outline-none"
-                                    style={inputStyle}
+                                    className="adm-input" style={{ width: '8.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <select
                                     value={col.column_type}
@@ -180,8 +158,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                             ),
                                         )
                                     }
-                                    className="rounded-lg px-2.5 py-1.5 outline-none"
-                                    style={inputStyle}
+                                    className="adm-select" style={{ width: 'auto', padding: '0.4rem 0.6rem' }}
                                 >
                                     <option value="username">username</option>
                                     <option value="text">text</option>
@@ -200,8 +177,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                             ),
                                         )
                                     }
-                                    className="w-16 rounded-lg px-2.5 py-1.5 outline-none"
-                                    style={inputStyle}
+                                    className="adm-input" style={{ width: '4.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <label className="flex items-center gap-1.5 text-xs">
                                     <input
@@ -242,8 +218,8 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                 onClick={() =>
                                     set('tiers', [...form.tiers, { min_count: 0, max_count: null, price_per_ok: '0' }])
                                 }
-                                className="rounded-lg px-3 py-1 text-xs font-semibold"
-                                style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}
+                                className="adm-btn"
+                                style={{ background: 'var(--accent-dim)', color: 'var(--accent)', padding: '0.3rem 0.8rem', fontSize: '0.78rem' }}
                             >
                                 + Add tier
                             </button>
@@ -262,8 +238,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                             ),
                                         )
                                     }
-                                    className="w-20 rounded-lg px-2.5 py-1.5 outline-none"
-                                    style={inputStyle}
+                                    className="adm-input" style={{ width: '5.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>to</span>
                                 <input
@@ -284,8 +259,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                             ),
                                         )
                                     }
-                                    className="w-20 rounded-lg px-2.5 py-1.5 outline-none"
-                                    style={inputStyle}
+                                    className="adm-input" style={{ width: '5.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <span style={{ color: 'var(--muted)' }}>@ ৳</span>
                                 <input
@@ -298,8 +272,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                             ),
                                         )
                                     }
-                                    className="w-24 rounded-lg px-2.5 py-1.5 outline-none"
-                                    style={inputStyle}
+                                    className="adm-input" style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
                                 <button
                                     type="button"
@@ -317,12 +290,7 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                         ))}
                     </div>
 
-                    <button
-                        type="button"
-                        onClick={save}
-                        className="mt-2 rounded-[10px] py-2.5 font-display text-sm font-bold"
-                        style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                    >
+                    <button type="button" onClick={save} className="adm-btn adm-btn-accent" style={{ marginTop: '0.5rem' }}>
                         Save Session
                     </button>
                 </div>

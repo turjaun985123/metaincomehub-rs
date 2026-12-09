@@ -1,4 +1,4 @@
-import { Link, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AdminNav from '../../components/AdminNav';
@@ -9,7 +9,7 @@ export interface AdminOrder {
     order_id: string;
     coin_name: string;
     username: string;
-    sender_token: string;
+sender_token: <redacted>
     amount_k: string;
     total_amount: string;
     status: string;
@@ -45,13 +45,56 @@ async function postJson(path: string, body: unknown): Promise<Record<string, unk
     return (await res.json().catch(() => ({}))) as Record<string, unknown>;
 }
 
-const STATUS_STYLE: Record<string, { bg: string; fg: string }> = {
-    pending: { bg: 'rgba(245,158,11,0.15)', fg: '#f59e0b' },
-    approved: { bg: 'rgba(0,230,138,0.12)', fg: '#00e68a' },
-    cancelled: { bg: 'rgba(239,68,68,0.12)', fg: '#ef4444' },
+/** Click-to-copy chip, mirroring the original admin template's copyText(). */
+export function CopyChip({
+    text,
+    display,
+    className,
+    style,
+}: {
+    text: string;
+    display: string;
+    className: string;
+    style?: React.CSSProperties;
+}) {
+    const [copied, setCopied] = useState(false);
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch {
+            const el = document.createElement('textarea');
+            el.value = text;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+        }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+    };
+    return (
+        <span className={`${className}${copied ? ' copied' : ''}`} style={style} onClick={copy}>
+            {copied ? '✓ Copied' : display}
+        </span>
+    );
+}
+
+const STATUS_LABEL: Record<string, string> = {
+    pending: 'Pending',
+    approved: 'Approved',
+    cancelled: 'Cancelled',
 };
 
-/** Admin order cards with quick actions + bulk approve/cancel. */
+const EMPTY_COPY: Record<string, { icon: string; text: string }> = {
+    '': { icon: 'fas fa-envelope-open', text: 'No orders found.' },
+    pending: { icon: 'fas fa-envelope-open', text: 'No pending orders.' },
+    approved: { icon: 'fas fa-check-circle', text: 'No approved orders.' },
+    cancelled: { icon: 'fas fa-circle-xmark', text: 'No rejected orders.' },
+};
+
+/** Admin order cards with quick actions + bulk approve/cancel.
+ * Card markup/classes are the original admin template's
+ * (coins/templates/admin/coins/order/change_list.html + _order_card.html). */
 export default function AdminOrders({ orders, total, page, pages, status_filter, q }: Props) {
     const [selected, setSelected] = useState<number[]>([]);
     const [search, setSearch] = useState(q);
@@ -84,32 +127,36 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
         router.get(`/admin/orders/?${params.toString()}`);
     };
 
+    const empty = EMPTY_COPY[status_filter] ?? EMPTY_COPY[''];
+
     return (
         <Layout>
-            <div className="mx-auto max-w-[860px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    Admin · <span style={{ color: 'var(--accent)' }}>Orders</span>
+            <Head title="Admin · Orders" />
+            <div className="admin-orders mx-auto max-w-[860px] py-8">
+                <h1 className="adm-title">
+                    Admin · <span>Orders</span>
                 </h1>
                 <AdminNav current="/admin/orders/" />
 
-                <div className="mb-4 flex flex-wrap items-center gap-2">
-                    {['', 'pending', 'approved', 'cancelled'].map((s) => (
+                <div className="tab-bar">
+                    {[
+                        ['', 'All', 'fa-list', 'active-all'],
+                        ['pending', 'Pending', 'fa-hourglass-half', 'active-pending'],
+                        ['approved', 'Approved', 'fa-check-circle', 'active-approved'],
+                        ['cancelled', 'Rejected', 'fa-circle-xmark', 'active-cancelled'],
+                    ].map(([s, label, icon, activeClass]) => (
                         <button
                             key={s || 'all'}
                             type="button"
                             onClick={() => router.get(s ? `/admin/orders/?status=${s}` : '/admin/orders/')}
-                            className="rounded-full px-3.5 py-1.5 text-sm font-semibold capitalize"
-                            style={{
-                                background: status_filter === s ? 'var(--accent)' : 'rgba(255,255,255,0.05)',
-                                color: status_filter === s ? '#0a0e17' : 'var(--fg)',
-                                border: '1px solid var(--border)',
-                            }}
+                            className={`tab-btn${status_filter === s ? ` ${activeClass}` : ''}`}
                         >
-                            {s || 'All'}
+                            <i className={`fas ${icon}`} /> {label}
+                            {status_filter === s && <span className="tab-count">{total}</span>}
                         </button>
                     ))}
                     <form
-                        className="ml-auto flex gap-2"
+                        style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', alignItems: 'center', paddingBottom: '6px' }}
                         onSubmit={(e) => {
                             e.preventDefault();
                             goto(1);
@@ -119,14 +166,10 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             placeholder="Search order / user / token"
-                            className="rounded-[10px] px-3 py-1.5 text-sm outline-none"
-                            style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
+                            className="adm-input"
+                            style={{ width: '220px', padding: '0.45rem 0.75rem', fontSize: '0.85rem' }}
                         />
-                        <button
-                            type="submit"
-                            className="rounded-[10px] px-3.5 py-1.5 text-sm font-semibold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                        >
+                        <button type="submit" className="adm-btn adm-btn-accent" style={{ padding: '0.45rem 1rem' }}>
                             Search
                         </button>
                     </form>
@@ -138,150 +181,135 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                         style={{ background: 'var(--accent-dim)', border: '1px solid rgba(0,230,138,0.3)' }}
                     >
                         <span className="flex-1">{selected.length} selected</span>
-                        <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => bulk('approve')}
-                            className="rounded-lg px-3 py-1 font-semibold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                        >
+                        <button type="button" disabled={busy} onClick={() => bulk('approve')} className="adm-btn adm-btn-accent" style={{ padding: '0.3rem 0.9rem' }}>
                             Approve
                         </button>
-                        <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => bulk('cancel')}
-                            className="rounded-lg px-3 py-1 font-semibold"
-                            style={{ background: 'rgba(239,68,68,0.15)', color: '#f87171' }}
-                        >
+                        <button type="button" disabled={busy} onClick={() => bulk('cancel')} className="adm-btn adm-btn-danger" style={{ padding: '0.3rem 0.9rem' }}>
                             Cancel
                         </button>
                     </div>
                 )}
 
-                <div className="flex flex-col gap-3">
-                    {orders.map((order) => {
-                        const style = STATUS_STYLE[order.status] ?? STATUS_STYLE.pending;
-                        return (
-                            <div
-                                key={order.id}
-                                className="rounded-2xl p-4"
-                                style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                            >
-                                <div className="flex flex-wrap items-center gap-2.5">
-                                    <input
-                                        type="checkbox"
-                                        checked={selected.includes(order.id)}
-                                        onChange={() => toggle(order.id)}
-                                    />
-                                    <Link
-                                        href={`/admin/orders/${order.order_id}/`}
-                                        className="font-display font-bold"
-                                        style={{ color: 'var(--accent)' }}
-                                    >
-                                        #{order.order_id}
-                                    </Link>
-                                    <span
-                                        className="rounded-full px-2.5 py-0.5 text-xs font-bold capitalize"
-                                        style={{ background: style.bg, color: style.fg }}
-                                    >
-                                        {order.status}
-                                    </span>
-                                    <span className="ml-auto text-xs" style={{ color: 'var(--muted)' }}>
-                                        {order.created_at}
+                {orders.length > 0 ? (
+                    <div className="order-cards-grid">
+                        {orders.map((order) => (
+                            <div key={order.id} className={`order-card is-${order.status}`}>
+                                <div className="order-card-header">
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={selected.includes(order.id)}
+                                            onChange={() => toggle(order.id)}
+                                        />
+                                        <div className="order-id-wrap">
+                                            <div className="order-id-label">Order</div>
+                                            <div className="order-id-num">#{order.order_id}</div>
+                                        </div>
+                                    </div>
+                                    <span className={`status-badge status-${order.status}`}>
+                                        {STATUS_LABEL[order.status] ?? order.status}
                                     </span>
                                 </div>
-                                <div
-                                    className="mt-2 grid gap-1 text-sm sm:grid-cols-2"
-                                    style={{ color: 'var(--muted)' }}
-                                >
-                                    <span>
-                                        User: <b style={{ color: 'var(--fg)' }}>{order.username}</b>
-                                    </span>
-                                    <span>
-                                        Coin: <b style={{ color: 'var(--fg)' }}>{order.coin_name}</b>
-                                    </span>
-                                    <span>
-                                        Amount: <b style={{ color: 'var(--fg)' }}>{order.amount_k}</b> · Total:{' '}
-                                        <b style={{ color: 'var(--fg)' }}>৳{order.total_amount}</b>
-                                    </span>
-                                    <span>
-                                        Token:{' '}
-                                        {order.sender_token ? (
-                                            <code
-                                                className="rounded-md px-2 py-0.5 text-xs"
-                                                style={{ background: 'rgba(139,92,246,0.15)', color: '#a78bfa' }}
-                                            >
-                                                {order.sender_token}
-                                            </code>
-                                        ) : (
-                                            '—'
-                                        )}
-                                    </span>
-                                </div>
-                                {order.status === 'pending' && (
-                                    <div className="mt-3 flex gap-2">
-                                        <button
-                                            type="button"
-                                            disabled={busy}
-                                            onClick={() => quick(order, 'approve')}
-                                            className="rounded-lg px-3.5 py-1.5 text-sm font-semibold"
-                                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                                        >
-                                            <i className="fas fa-check mr-1.5" /> Approve
-                                        </button>
-                                        <button
-                                            type="button"
-                                            disabled={busy}
-                                            onClick={() => quick(order, 'cancel')}
-                                            className="rounded-lg px-3.5 py-1.5 text-sm font-semibold"
-                                            style={{ background: 'rgba(239,68,68,0.12)', color: '#f87171' }}
-                                        >
-                                            <i className="fas fa-xmark mr-1.5" /> Cancel
-                                        </button>
+
+                                {order.has_screenshot ? (
+                                    <div className="order-screenshot">
+                                        <img src={`/coins/order/${order.order_id}/screenshot/`} alt="Payment screenshot" loading="lazy" />
+                                    </div>
+                                ) : (
+                                    <div className="no-screenshot-placeholder">
+                                        <i className="fas fa-file" /> No screenshot
                                     </div>
                                 )}
+
+                                <div className="order-card-body">
+                                    <div className="order-row">
+                                        <span className="order-row-label">Telegram</span>
+                                        <span className="order-row-val">
+                                            <a
+                                                className="tg-link"
+                                                href={`https://t.me/${order.username.replace(/^@/, '')}`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                {order.username}
+                                            </a>
+                                        </span>
+                                    </div>
+                                    {order.sender_token && (
+                                        <div className="order-row">
+                                            <span className="order-row-label">Sender / Token</span>
+                                            <span className="order-row-val">
+                                                <CopyChip
+                                                    text={order.sender_token}
+                                                    display={order.sender_token}
+                                                    className="number-chip"
+                                                    style={{ background: '#ede9fe', color: '#6d28d9', fontWeight: 700 }}
+                                                />
+                                            </span>
+                                        </div>
+                                    )}
+                                    <div className="order-row">
+                                        <span className="order-row-label">Coin</span>
+                                        <span className="order-row-val">{order.coin_name}</span>
+                                    </div>
+                                    <div className="order-row">
+                                        <span className="order-row-label">Amount</span>
+                                        <span className="order-row-val">{order.amount_k}</span>
+                                    </div>
+                                    <div className="order-row">
+                                        <span className="order-row-label">Total</span>
+                                        <span className="order-row-val">
+                                            <CopyChip
+                                                text={order.total_amount}
+                                                display={`৳ ${order.total_amount}`}
+                                                className="amount-chip"
+                                            />
+                                        </span>
+                                    </div>
+                                    <div className="order-row">
+                                        <span className="order-row-label">Date</span>
+                                        <span className="order-row-val" style={{ color: 'var(--muted)', fontSize: '12px' }}>
+                                            {order.created_at}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div className="card-actions">
+                                    {order.status !== 'approved' && (
+                                        <button type="button" disabled={busy} className="btn-approve" onClick={() => quick(order, 'approve')}>
+                                            <i className="fas fa-check-circle" /> Approve
+                                        </button>
+                                    )}
+                                    {order.status !== 'cancelled' && (
+                                        <button type="button" disabled={busy} className="btn-cancel" onClick={() => quick(order, 'cancel')}>
+                                            <i className="fas fa-circle-xmark" /> Cancel
+                                        </button>
+                                    )}
+                                    <Link href={`/admin/orders/${order.order_id}/`} className="btn-view">
+                                        <i className="fas fa-eye" /> View
+                                    </Link>
+                                </div>
                             </div>
-                        );
-                    })}
-                    {orders.length === 0 && (
-                        <p className="py-6 text-center text-sm" style={{ color: 'var(--muted)' }}>
-                            No orders found.
-                        </p>
-                    )}
-                </div>
+                        ))}
+                    </div>
+                ) : (
+                    <div className="empty-state">
+                        <div className="empty-icon">
+                            <i className={empty.icon} />
+                        </div>
+                        <p>{empty.text}</p>
+                    </div>
+                )}
 
                 <div className="mt-5 flex items-center justify-between text-sm" style={{ color: 'var(--muted)' }}>
                     <span>
                         {total} orders · page {page} of {Math.max(pages, 1)}
                     </span>
                     <span className="flex gap-2">
-                        <button
-                            type="button"
-                            disabled={page <= 1}
-                            onClick={() => goto(page - 1)}
-                            className="rounded-lg px-3 py-1.5 font-semibold"
-                            style={{
-                                background: 'rgba(255,255,255,0.05)',
-                                border: '1px solid var(--border)',
-                                color: 'var(--fg)',
-                                opacity: page <= 1 ? 0.4 : 1,
-                            }}
-                        >
+                        <button type="button" disabled={page <= 1} onClick={() => goto(page - 1)} className="adm-btn" style={{ opacity: page <= 1 ? 0.4 : 1, padding: '0.4rem 0.9rem' }}>
                             ← Prev
                         </button>
-                        <button
-                            type="button"
-                            disabled={page >= pages}
-                            onClick={() => goto(page + 1)}
-                            className="rounded-lg px-3 py-1.5 font-semibold"
-                            style={{
-                                background: 'rgba(255,255,255,0.05)',
-                                border: '1px solid var(--border)',
-                                color: 'var(--fg)',
-                                opacity: page >= pages ? 0.4 : 1,
-                            }}
-                        >
+                        <button type="button" disabled={page >= pages} onClick={() => goto(page + 1)} className="adm-btn" style={{ opacity: page >= pages ? 0.4 : 1, padding: '0.4rem 0.9rem' }}>
                             Next →
                         </button>
                     </span>

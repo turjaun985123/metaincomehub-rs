@@ -1,4 +1,4 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import Layout from '../../components/Layout';
@@ -48,7 +48,8 @@ function formatK(raw: number): string {
 }
 
 /** Source `coins/order_form.html` incl. its client-side price calc,
- * duplicate-screenshot guard and submit checklist. */
+ * duplicate-screenshot guard and submit checklist. Markup and classes
+ * are the template's own (see resources/css/app.css). */
 export default function OrderForm({ coin, saved_methods, profile }: Props) {
     const page = usePage();
     const flashError = (page.flash as { error?: string } | undefined)?.error;
@@ -60,6 +61,7 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
     const [duplicate, setDuplicate] = useState(false);
+    const [dragOver, setDragOver] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const rejected = useRef<Set<string>>(loadRejected());
     const fileInput = useRef<HTMLInputElement>(null);
@@ -143,87 +145,54 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
     };
 
     const reqRow = (done: boolean, text: string) => (
-        <div
-            className="flex items-center gap-2 py-1 text-sm"
-            style={{ color: done ? 'var(--accent)' : 'var(--muted)' }}
-        >
-            <span className="w-[18px] text-center text-xs">
+        <div className={`req-row ${done ? 'req-done' : 'req-pending'}`}>
+            <span className="req-icon">
                 <i className={`fas ${done ? 'fa-check-circle' : 'fa-circle'}`} />
             </span>
-            <span>{text}</span>
+            <span className="req-text">{text}</span>
         </div>
     );
 
-    const inputStyle: React.CSSProperties = {
-        width: '100%',
-        background: '#151d2e',
-        border: '1.5px solid var(--border)',
-        borderRadius: '10px',
-        color: 'var(--fg)',
-        fontSize: '0.95rem',
-        padding: '0.75rem 0.9rem',
-        outline: 'none',
-    };
-    const labelStyle: React.CSSProperties = {
-        display: 'block',
-        fontSize: '0.8rem',
-        fontWeight: 600,
-        color: 'var(--muted)',
-        marginBottom: '0.4rem',
-        letterSpacing: '0.3px',
-        textTransform: 'uppercase',
-    };
-    const cardStyle: React.CSSProperties = {
-        background: 'var(--card)',
-        border: '1px solid var(--border)',
-        borderRadius: '16px',
-        padding: '1.5rem',
-        marginBottom: '1rem',
-    };
     const cardTitle = (icon: string, text: string) => (
-        <div
-            className="mb-4 flex items-center gap-2 font-display text-base font-bold"
-            style={{ color: 'var(--accent)' }}
-        >
+        <div className="card-title">
             <i className={`${icon} text-xs`} /> {text}
         </div>
     );
 
+    const isDuplicateError = flashError?.includes('already been used');
+
     return (
         <Layout>
-            <div className="mx-auto max-w-[620px] py-8">
-                <Link
-                    href={`/coins/${coin.id}/`}
-                    className="inline-flex items-center gap-2 py-4 pb-6 text-sm"
-                    style={{ color: 'var(--muted)' }}
-                >
+            <Head title={`Submit ${coin.name} • Sell to Admin`} />
+            <div className="order-form-wrapper">
+                <Link href={`/coins/${coin.id}/`} className="back-link">
                     <i className="fas fa-arrow-left text-xs" /> Back to {coin.name}
                 </Link>
 
-                <div className="mb-8 text-center">
-                    <h1 className="mb-1 font-display text-3xl font-extrabold">
-                        Submit <span style={{ color: 'var(--accent)' }}>{coin.name}</span>
+                <div className="form-header">
+                    <h1>
+                        Submit <span>{coin.name}</span>
                     </h1>
-                    <p className="text-sm" style={{ color: 'var(--muted)' }}>
-                        Fill in the details below to submit to admin for review
-                    </p>
+                    <p>Fill in the details below to submit to admin for review</p>
                 </div>
 
-                {flashError && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(239,68,68,0.1)',
-                            border: '1px solid rgba(239,68,68,0.3)',
-                            color: '#fca5a5',
-                        }}
-                    >
-                        {flashError}
-                    </div>
-                )}
+                {flashError &&
+                    (isDuplicateError ? (
+                        <div className="duplicate-error">
+                            <div className="dup-icon">
+                                <i className="fas fa-ban" />
+                            </div>
+                            <div className="dup-text">
+                                <strong>Duplicate Screenshot Detected</strong>
+                                {flashError}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="error-msg">{flashError}</div>
+                    ))}
 
                 <form onSubmit={submit}>
-                    <div style={cardStyle}>
+                    <div className="form-card">
                         {cardTitle('fas fa-user-check', 'Your Telegram Account')}
                         {profile ? (
                             <div className="flex items-center gap-3 py-2">
@@ -244,101 +213,76 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                                 </div>
                             </div>
                         ) : (
-                            <div>
-                                <label style={labelStyle}>Telegram Username</label>
+                            <div className="input-group">
+                                <label>Telegram Username</label>
                                 <input
                                     type="text"
                                     value={manualUsername}
                                     onChange={(e) => setManualUsername(e.target.value)}
                                     placeholder="@yourusername"
                                     required
-                                    style={inputStyle}
                                 />
-                                <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                                    Without @ is fine too
-                                </div>
+                                <div className="input-hint">Without @ is fine too</div>
                             </div>
                         )}
 
                         {coin.require_sender_token && (
-                            <div className="mt-4">
-                                <label style={labelStyle}>
+                            <div className="input-group" style={{ marginTop: '1rem' }}>
+                                <label>
                                     {coin.sender_token_label}
-                                    <span
-                                        className="ml-1.5 rounded-full px-2 py-0.5 align-middle text-[0.65rem] font-bold tracking-wide uppercase"
-                                        style={{ background: 'rgba(109,40,217,0.15)', color: '#a78bfa' }}
-                                    >
-                                        Required
-                                    </span>
+                                    <span className="required-badge">Required</span>
                                 </label>
-                                <div className="relative">
-                                    <i
-                                        className="fas fa-tag absolute top-1/2 left-3.5 -translate-y-1/2 text-sm"
-                                        style={{ color: '#7c3aed' }}
-                                    />
+                                <div className="token-input-wrap">
+                                    <span className="token-icon">
+                                        <i className="fas fa-tag" />
+                                    </span>
                                     <input
                                         type="text"
                                         value={senderToken}
                                         onChange={(e) => setSenderToken(e.target.value)}
                                         placeholder={`Enter your ${coin.sender_token_label.toLowerCase()}`}
                                         required
-                                        style={{ ...inputStyle, paddingLeft: '2.5rem' }}
                                     />
                                 </div>
-                                <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                                    Provided by admin or your referral partner
-                                </div>
+                                <div className="input-hint">Provided by admin or your referral partner</div>
                             </div>
                         )}
                     </div>
 
-                    <div style={cardStyle}>
+                    <div className="form-card">
                         {cardTitle('fas fa-coins', 'Coin Amount')}
-                        <label style={labelStyle}>How many K (thousands) of coins are you submitting?</label>
-                        <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            value={amountK}
-                            onChange={(e) => setAmountK(e.target.value)}
-                            placeholder="e.g. 5.5"
-                            required
-                            style={inputStyle}
-                        />
-                        <div className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-                            1 K = 1000 coins. Example: 5.5 = 5,500 coins
+                        <div className="input-group">
+                            <label>How many K (thousands) of coins are you submitting?</label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                value={amountK}
+                                onChange={(e) => setAmountK(e.target.value)}
+                                placeholder="e.g. 5.5"
+                                required
+                            />
+                            <div className="input-hint">1 K = 1000 coins. Example: 5.5 = 5,500 coins</div>
                         </div>
                         {price && (
-                            <div
-                                className="mt-4 flex items-center justify-between rounded-xl px-5 py-4"
-                                style={{ background: 'var(--accent-dim)', border: '1.5px solid var(--accent)' }}
-                            >
+                            <div className="price-display">
                                 <div>
-                                    <div className="text-sm font-semibold" style={{ color: 'var(--muted)' }}>
-                                        Estimated Payout
-                                    </div>
-                                    <div className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                                        {price.label}
-                                    </div>
+                                    <div className="price-label">Estimated Payout</div>
+                                    <div className="price-tier">{price.label}</div>
                                 </div>
-                                <div
-                                    className="font-display text-2xl font-extrabold"
-                                    style={{ color: 'var(--accent)' }}
-                                >
-                                    {price.total.toFixed(2)}
-                                </div>
+                                <div className="price-value">{price.total.toFixed(2)}</div>
                             </div>
                         )}
                         {outOfRange && (
-                            <div className="mt-2 text-sm" style={{ color: '#ef4444' }}>
+                            <div style={{ color: '#ef4444', fontSize: '0.85rem', marginTop: '0.5rem' }}>
                                 Amount is outside available price tiers.
                             </div>
                         )}
                     </div>
 
-                    <div style={cardStyle}>
+                    <div className="form-card">
                         {cardTitle('fas fa-wallet', 'Payment Methods')}
-                        <p className="mb-4 text-sm" style={{ color: 'var(--muted)' }}>
+                        <p style={{ color: 'var(--muted)', fontSize: '0.9rem', marginBottom: '1rem' }}>
                             Select which payment methods to receive money on. <strong>Save your numbers</strong> in{' '}
                             <Link href="/payments/settings/" style={{ color: 'var(--accent)' }}>
                                 Payment Settings
@@ -346,7 +290,7 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                             first.
                         </p>
                         {saved_methods.length === 0 ? (
-                            <div className="text-sm" style={{ color: 'var(--muted)' }}>
+                            <div style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
                                 No saved payment methods.{' '}
                                 <Link href="/payments/settings/" style={{ color: 'var(--accent)' }}>
                                     Add one in Settings
@@ -354,13 +298,9 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                                 .
                             </div>
                         ) : (
-                            <div className="flex flex-col gap-3">
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                                 {saved_methods.map((method) => (
-                                    <label
-                                        key={method.id}
-                                        className="flex cursor-pointer items-center gap-2 rounded-[10px] px-4 py-3 text-sm"
-                                        style={{ background: '#0a0e17', border: '1px solid var(--border)' }}
-                                    >
+                                    <label key={method.id} className="saved-method-row">
                                         <input
                                             type="checkbox"
                                             checked={selected.has(method.id)}
@@ -372,30 +312,28 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                                                     return next;
                                                 });
                                             }}
-                                            style={{ accentColor: 'var(--accent)', width: '1rem', height: '1rem' }}
                                         />
-                                        <span className="flex-1 font-semibold">{method.display_name}</span>
-                                        <code
-                                            className="rounded-md px-2.5 py-1 text-xs"
-                                            style={{ background: '#151d2e', color: 'var(--muted)' }}
-                                        >
-                                            {method.account_number}
-                                        </code>
+                                        <span style={{ flex: 1, fontWeight: 600 }}>{method.display_name}</span>
+                                        <code>{method.account_number}</code>
                                     </label>
                                 ))}
                             </div>
                         )}
                     </div>
 
-                    <div style={cardStyle}>
+                    <div className="form-card">
                         {cardTitle('fas fa-image', 'Proof Screenshot')}
                         <div
-                            className="relative cursor-pointer rounded-xl px-5 py-8 text-center"
-                            style={{ border: '2px dashed var(--border)' }}
+                            className={`file-drop${dragOver ? ' over' : ''}`}
                             onClick={() => fileInput.current?.click()}
-                            onDragOver={(e) => e.preventDefault()}
+                            onDragOver={(e) => {
+                                e.preventDefault();
+                                setDragOver(true);
+                            }}
+                            onDragLeave={() => setDragOver(false)}
                             onDrop={(e) => {
                                 e.preventDefault();
+                                setDragOver(false);
                                 void handleFile(e.dataTransfer.files[0] ?? null);
                             }}
                         >
@@ -406,29 +344,24 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                                 className="hidden"
                                 onChange={(e) => void handleFile(e.target.files?.[0] ?? null)}
                             />
-                            <div className="mb-2.5 text-4xl" style={{ color: 'var(--accent)' }}>
+                            <div className="file-drop-icon">
                                 <i className="fas fa-cloud-upload-alt" />
                             </div>
-                            <div className="text-sm" style={{ color: 'var(--muted)' }}>
-                                <strong style={{ color: 'var(--fg)' }}>Click or drag &amp; drop</strong> your proof
-                                screenshot
+                            <div className="file-drop-text">
+                                <strong>Click or drag &amp; drop</strong> your proof screenshot
                             </div>
                         </div>
-                        {preview && (
-                            <img
-                                src={preview}
-                                alt="Screenshot preview"
-                                className="mt-4 w-full rounded-[10px]"
-                                style={{ border: '1px solid var(--border)' }}
-                            />
-                        )}
+                        {preview && <img src={preview} alt="Screenshot preview" className="preview-img" />}
                         {duplicate && (
                             <div
-                                className="mt-3 rounded-[10px] px-4 py-3 text-sm"
                                 style={{
+                                    marginTop: '0.75rem',
                                     background: 'rgba(239,68,68,0.1)',
                                     border: '1px solid rgba(239,68,68,0.3)',
+                                    borderRadius: '10px',
+                                    padding: '0.75rem 1rem',
                                     color: '#fca5a5',
+                                    fontSize: '0.85rem',
                                 }}
                             >
                                 <i className="fas fa-triangle-exclamation" />{' '}
@@ -437,18 +370,7 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                         )}
                     </div>
 
-                    <button
-                        type="submit"
-                        disabled={!ready || submitting}
-                        className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-4 font-display text-lg font-extrabold"
-                        style={{
-                            background: 'var(--accent)',
-                            color: '#0a0e17',
-                            boxShadow: '0 4px 20px rgba(0,230,138,0.25)',
-                            opacity: !ready || submitting ? 0.5 : 1,
-                            cursor: !ready || submitting ? 'not-allowed' : 'pointer',
-                        }}
-                    >
+                    <button type="submit" disabled={!ready || submitting} className="submit-btn">
                         {submitting ? (
                             <>
                                 <i className="fas fa-spinner fa-spin text-xs" /> Submitting…
@@ -460,14 +382,8 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                         )}
                     </button>
 
-                    <div
-                        className="mt-4 rounded-[10px] px-4 py-3"
-                        style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border)' }}
-                    >
-                        <p
-                            className="mb-2 text-xs font-bold tracking-wider uppercase"
-                            style={{ color: 'var(--muted)' }}
-                        >
+                    <div className="submit-reqs">
+                        <p className="submit-reqs-title">
                             <i className="fas fa-tasks" /> Complete to submit
                         </p>
                         {reqRow(price !== null, 'Enter coin amount within a tier')}
@@ -477,15 +393,8 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
                     </div>
                 </form>
 
-                <div
-                    className="mt-6 rounded-xl p-4 text-sm"
-                    style={{
-                        background: 'rgba(0,230,138,0.08)',
-                        border: '1px solid var(--accent-dim)',
-                        color: 'var(--muted)',
-                    }}
-                >
-                    <strong style={{ color: 'var(--accent)' }}>
+                <div className="form-note">
+                    <strong>
                         <i className="fas fa-lightbulb" /> Tip:
                     </strong>{' '}
                     Double-check your Telegram username and payout details. Admin will contact you there after review.

@@ -1,4 +1,4 @@
-import { Link, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import Layout from '../../components/Layout';
@@ -50,53 +50,44 @@ function CopyButton({ username }: { username: string }) {
         setTimeout(() => setCopied(false), 1500);
     };
     return (
-        <button
-            type="button"
-            onClick={copy}
-            className="shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold"
-            style={{
-                background: 'var(--card)',
-                border: '1px solid var(--border)',
-                color: 'var(--accent)',
-            }}
-        >
-            <i className={`fas ${copied ? 'fa-check' : 'fa-copy'} mr-1 text-xs`} />
-            {copied ? 'Copied!' : 'Copy'}
+        <button type="button" onClick={copy} className={`copy-btn${copied ? ' copied' : ''}`}>
+            <i className={`fas ${copied ? 'fa-check' : 'fa-copy'} text-xs`} /> {copied ? 'Copied!' : 'Copy'}
         </button>
     );
 }
 
 export { CopyButton };
 
+/** `#` shortcut shared by the original order-search inputs: typing `#`
+ * inserts the sample order id at the caret. */
+export function hashShortcut(event: React.KeyboardEvent<HTMLInputElement>, setValue: (value: string) => void) {
+    if (event.key !== '#') return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? input.value.length;
+    const sample = 'MIH-O16EM81GOI';
+    setValue(input.value.substring(0, start) + sample + input.value.substring(end));
+    requestAnimationFrame(() => {
+        input.selectionStart = input.selectionEnd = start + sample.length;
+    });
+}
+
 /** Source `coins/home.html`: header + track-order search, coin cards with
- * tier tags and copyable receiver accounts, selling guide. */
+ * tier tags and copyable receiver accounts, selling guide. Markup and
+ * classes are the template's own (see resources/css/app.css). */
 export default function CoinsHome({ coins }: Props) {
     const [trackId, setTrackId] = useState('');
 
     return (
         <Layout>
-            <div className="py-6">
-                <section
-                    className="mb-8 rounded-[20px] p-6"
-                    style={{
-                        background: 'linear-gradient(135deg, rgba(0,230,138,0.08), rgba(0,191,110,0.04))',
-                        border: '1px solid var(--border)',
-                    }}
-                >
+            <Head title="Coin Store • Sell to Admin" />
+            <div className="coins-home">
+                <section className="coins-header fade-up">
                     <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
                         <div>
                             <h1 className="mb-1 font-display text-2xl font-extrabold md:text-3xl">
-                                Coin{' '}
-                                <span
-                                    style={{
-                                        background: 'linear-gradient(135deg, #00e68a, #70ffc5)',
-                                        WebkitBackgroundClip: 'text',
-                                        WebkitTextFillColor: 'transparent',
-                                        backgroundClip: 'text',
-                                    }}
-                                >
-                                    Store
-                                </span>
+                                Coin <span className="logo-text">Store</span>
                             </h1>
                             <p className="text-sm" style={{ color: 'var(--muted)' }}>
                                 Submit your coins to admin for review &amp; secure payout
@@ -105,7 +96,7 @@ export default function CoinsHome({ coins }: Props) {
                         <a
                             href="#submit-guide"
                             className="inline-flex items-center gap-2 self-start rounded-lg px-4 py-2 text-sm font-semibold md:self-center"
-                            style={{ border: '1px solid var(--border)', color: 'var(--fg)' }}
+                            style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--fg)' }}
                         >
                             <i className="fas fa-book text-xs" /> Selling Guide
                         </a>
@@ -122,20 +113,37 @@ export default function CoinsHome({ coins }: Props) {
                         <i className="fas fa-search text-sm" style={{ color: 'var(--muted)' }} />
                         <input
                             type="text"
+                            name="order_id"
                             value={trackId}
                             onChange={(e) => setTrackId(e.target.value)}
+                            onKeyDown={(e) => hashShortcut(e, setTrackId)}
                             placeholder="Track your order (e.g. MIH-XXXXXXXXXX)"
-                            className="flex-1 rounded-[10px] px-3.5 py-2 text-sm outline-none"
                             style={{
-                                background: '#151d2e',
+                                flex: 1,
+                                background: 'var(--surface-700)',
                                 border: '1.5px solid var(--border)',
+                                borderRadius: '10px',
                                 color: 'var(--fg)',
+                                fontSize: '0.85rem',
+                                fontFamily: 'inherit',
+                                padding: '0.55rem 0.85rem',
+                                outline: 'none',
                             }}
                         />
                         <button
                             type="submit"
-                            className="rounded-[10px] px-5 py-2 font-display text-sm font-bold whitespace-nowrap"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
+                            style={{
+                                background: 'var(--accent)',
+                                color: '#0a0e17',
+                                border: 'none',
+                                borderRadius: '10px',
+                                padding: '0.55rem 1.25rem',
+                                fontFamily: "'Outfit', sans-serif",
+                                fontWeight: 700,
+                                fontSize: '0.85rem',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                            }}
                         >
                             Track
                         </button>
@@ -143,54 +151,23 @@ export default function CoinsHome({ coins }: Props) {
                 </section>
 
                 {coins.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-6 py-4 md:grid-cols-2 lg:grid-cols-3">
+                    <div className="coins-grid">
                         {coins.map((coin) => (
-                            <div
-                                key={coin.id}
-                                className="relative block overflow-hidden rounded-2xl p-5"
-                                style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                            >
-                                <Link href={`/coins/${coin.id}/`} className="block" style={{ color: 'inherit' }}>
-                                    {coin.image_url ? (
-                                        <img
-                                            src={coin.image_url}
-                                            alt={coin.name}
-                                            className="mb-4 h-12 w-12 rounded-xl object-cover"
-                                            style={{ border: '1px solid var(--accent)' }}
-                                        />
-                                    ) : (
-                                        <div
-                                            className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl text-2xl"
-                                            style={{
-                                                background: 'var(--accent-dim)',
-                                                border: '1px solid var(--accent)',
-                                                color: 'var(--accent)',
-                                            }}
-                                        >
+                            <div key={coin.id} className="coin-card fade-up">
+                                <Link href={`/coins/${coin.id}/`} style={{ textDecoration: 'none', color: 'inherit' }}>
+                                    <div className="coin-icon">
+                                        {coin.image_url ? (
+                                            <img src={coin.image_url} alt={coin.name} />
+                                        ) : (
                                             <i className="fas fa-coins" />
-                                        </div>
-                                    )}
-                                    <div className="mb-2 font-display text-xl font-bold">{coin.name}</div>
-                                    {coin.description && (
-                                        <div
-                                            className="mb-4 line-clamp-3 text-sm leading-relaxed"
-                                            style={{ color: 'var(--muted)' }}
-                                        >
-                                            {coin.description}
-                                        </div>
-                                    )}
+                                        )}
+                                    </div>
+                                    <div className="coin-name">{coin.name}</div>
+                                    {coin.description && <div className="coin-desc">{coin.description}</div>}
                                     {coin.tiers.length > 0 && (
-                                        <div className="my-4 flex flex-wrap gap-2">
+                                        <div className="tier-preview">
                                             {coin.tiers.map((tier) => (
-                                                <span
-                                                    key={tier.id}
-                                                    className="rounded-full px-3 py-1 text-xs font-semibold"
-                                                    style={{
-                                                        background: 'var(--accent-dim)',
-                                                        border: '1px solid var(--accent)',
-                                                        color: 'var(--accent)',
-                                                    }}
-                                                >
+                                                <span key={tier.id} className="tier-tag">
                                                     {tier.display_range} @ {tier.price_per_k}/K
                                                 </span>
                                             ))}
@@ -199,37 +176,20 @@ export default function CoinsHome({ coins }: Props) {
                                 </Link>
 
                                 {coin.receiver_accounts.length > 0 && (
-                                    <div className="mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
-                                        <div
-                                            className="mb-2 text-[0.7rem] font-bold tracking-wider uppercase"
-                                            style={{ color: 'var(--muted)' }}
-                                        >
+                                    <div className="card-receivers">
+                                        <div className="card-receivers-label">
                                             <i
-                                                className="fas fa-user-check mr-1 text-xs"
-                                                style={{ color: 'var(--accent)' }}
+                                                className="fas fa-user-check text-xs"
+                                                style={{ color: 'var(--accent)', marginRight: '0.3rem' }}
                                             />
                                             Send coins to
                                         </div>
                                         {coin.receiver_accounts.map((account) => (
-                                            <div
-                                                key={account.id}
-                                                className="mb-1.5 flex items-center justify-between gap-2 rounded-lg px-3 py-2"
-                                                style={{
-                                                    background: 'var(--accent-dim)',
-                                                    border: '1px solid rgba(0,230,138,0.2)',
-                                                }}
-                                            >
+                                            <div key={account.id} className="card-receiver-row">
                                                 <div>
-                                                    <div
-                                                        className="font-display text-sm font-bold"
-                                                        style={{ color: 'var(--accent)' }}
-                                                    >
-                                                        {account.username}
-                                                    </div>
+                                                    <div className="card-receiver-name">{account.username}</div>
                                                     {account.note && (
-                                                        <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                                                            {account.note}
-                                                        </div>
+                                                        <div className="card-receiver-note">{account.note}</div>
                                                     )}
                                                 </div>
                                                 <CopyButton username={account.username} />
@@ -238,35 +198,29 @@ export default function CoinsHome({ coins }: Props) {
                                     </div>
                                 )}
 
-                                <Link
-                                    href={`/coins/${coin.id}/`}
-                                    className="mt-4 inline-flex items-center gap-2 rounded-[10px] px-5 py-2.5 text-sm font-bold"
-                                    style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                                >
+                                <Link href={`/coins/${coin.id}/`} className="card-cta">
                                     Submit to Admin <i className="fas fa-arrow-right text-xs" />
                                 </Link>
                             </div>
                         ))}
                     </div>
                 ) : (
-                    <div className="py-12 text-center" style={{ color: 'var(--muted)' }}>
-                        <div className="mb-4 text-4xl opacity-60">
+                    <div className="empty-state">
+                        <div className="empty-icon">
                             <i className="fas fa-envelope-open" />
                         </div>
-                        <h2 className="mb-2 font-display text-xl font-semibold" style={{ color: 'var(--fg)' }}>
-                            No coins available
-                        </h2>
+                        <h2 className="mb-2 font-display text-xl font-semibold">No coins available</h2>
                         <p className="text-sm">Check back soon for available coins to submit.</p>
                     </div>
                 )}
 
                 <section
                     id="submit-guide"
-                    className="mt-8 rounded-xl p-5"
+                    className="fade-up mt-8 rounded-xl p-5"
                     style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
                 >
                     <h3 className="mb-3 font-display font-semibold">
-                        <i className="fas fa-list-check mr-1.5 text-xs" style={{ color: 'var(--accent)' }} />
+                        <i className="fas fa-list-check text-xs" style={{ color: 'var(--accent)', marginRight: '0.4rem' }} />
                         How to Sell Coins to Admin
                     </h3>
                     <ul className="space-y-2 text-sm" style={{ color: 'var(--muted)' }}>

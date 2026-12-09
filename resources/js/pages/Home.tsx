@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 
 import Layout from '../components/Layout';
 
@@ -18,6 +18,7 @@ interface Props {
 export default function Home({ buttons }: Props) {
     return (
         <Layout>
+            <Head title="Home | MetaIncomeHub" />
             <div className="flex flex-col items-center justify-center px-4 py-12">
                 <div className="w-full max-w-2xl text-center">
                     <div

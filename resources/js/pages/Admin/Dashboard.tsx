@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 
 import AdminNav from '../../components/AdminNav';
 import Layout from '../../components/Layout';
@@ -22,23 +22,19 @@ const CARDS: Array<[string, string, string]> = [
 export default function AdminDashboard({ stats }: Props) {
     return (
         <Layout>
+            <Head title="Admin · Dashboard" />
             <div className="mx-auto max-w-[860px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    Admin · <span style={{ color: 'var(--accent)' }}>Dashboard</span>
+                <h1 className="adm-title">
+                    Admin · <span>Dashboard</span>
                 </h1>
                 <AdminNav current="/admin/" />
                 <div className="grid gap-4 sm:grid-cols-3">
                     {CARDS.map(([key, label, href]) => (
-                        <Link
-                            key={key}
-                            href={href}
-                            className="rounded-2xl p-5"
-                            style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'inherit' }}
-                        >
+                        <Link key={key} href={href} className="adm-card" style={{ color: 'inherit', textDecoration: 'none' }}>
                             <div className="font-display text-3xl font-extrabold" style={{ color: 'var(--accent)' }}>
                                 {stats[key] ?? 0}
                             </div>
-                            <div className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>
+                            <div className="adm-muted" style={{ marginTop: '0.25rem' }}>
                                 {label}
                             </div>
                         </Link>

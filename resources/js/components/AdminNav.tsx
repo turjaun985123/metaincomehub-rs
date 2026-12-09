@@ -11,23 +11,15 @@ const LINKS: Array<[string, string]> = [
     ['/admin/configs/', 'Configs'],
 ];
 
-/** Shared navigation for the custom admin panel. */
+/** Shared navigation for the custom admin panel — styled in the site's
+ * design language (.admin-nav in resources/css/app.css). */
 export default function AdminNav({ current }: { current: string }) {
     return (
-        <nav className="mb-6 flex flex-wrap gap-2">
+        <nav className="admin-nav">
             {LINKS.map(([href, label]) => {
                 const active = current === href;
                 return (
-                    <Link
-                        key={href}
-                        href={href}
-                        className="rounded-full px-3.5 py-1.5 text-sm font-semibold"
-                        style={{
-                            background: active ? 'var(--accent)' : 'rgba(255,255,255,0.05)',
-                            color: active ? '#0a0e17' : 'var(--fg)',
-                            border: '1px solid var(--border)',
-                        }}
-                    >
+                    <Link key={href} href={href} className={`admin-nav-link${active ? ' active' : ''}`}>
                         {label}
                     </Link>
                 );

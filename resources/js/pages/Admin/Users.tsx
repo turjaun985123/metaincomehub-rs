@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AdminNav from '../../components/AdminNav';
@@ -60,9 +60,10 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
 
     return (
         <Layout>
+            <Head title="Admin · Users" />
             <div className="mx-auto max-w-[900px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    Admin · <span style={{ color: 'var(--accent)' }}>Users</span>
+                <h1 className="adm-title">
+                    Admin · <span>Users</span>
                 </h1>
                 <AdminNav current="/admin/users/" />
 
@@ -78,11 +79,8 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
                                 type="button"
                                 disabled={busy}
                                 onClick={() => act(action)}
-                                className="rounded-lg px-3 py-1 font-semibold"
-                                style={{
-                                    background: action === 'ban' ? 'rgba(239,68,68,0.15)' : 'rgba(255,255,255,0.06)',
-                                    color: action === 'ban' ? '#f87171' : 'var(--fg)',
-                                }}
+                                className={`adm-btn ${action === 'ban' ? 'adm-btn-danger' : ''}`}
+                                style={{ padding: '0.3rem 0.8rem', fontSize: '0.82rem' }}
                             >
                                 {label}
                             </button>
@@ -92,11 +90,7 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
 
                 <div className="flex flex-col gap-2.5">
                     {profiles.map((p) => (
-                        <div
-                            key={p.id}
-                            className="flex flex-wrap items-center gap-x-3.5 gap-y-1 rounded-2xl px-4 py-3 text-sm"
-                            style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                        >
+                        <div key={p.id} className="adm-card flex flex-wrap items-center gap-x-3.5 gap-y-1" style={{ padding: '0.8rem 1rem', fontSize: '0.88rem' }}>
                             <input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggle(p.id)} />
                             <span className="font-display font-bold">{p.display_name}</span>
                             {p.is_premium && (
@@ -132,7 +126,7 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
                         </div>
                     ))}
                     {profiles.length === 0 && (
-                        <p className="py-6 text-center text-sm" style={{ color: 'var(--muted)' }}>
+                        <p className="adm-muted" style={{ padding: '1.5rem 0', textAlign: 'center' }}>
                             No profiles yet.
                         </p>
                     )}

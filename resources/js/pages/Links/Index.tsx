@@ -1,4 +1,6 @@
-import Layout from '../../components/Layout';
+import { Head, usePage } from '@inertiajs/react';
+
+import Layout, { type SharedSocialLink } from '../../components/Layout';
 import { ApkCard, ChannelCard, EmptyNote, MethodCard, type ApkItem, type ChannelItem, type MethodItem } from './shared';
 
 interface Props {
@@ -7,55 +9,69 @@ interface Props {
     channel_links: ChannelItem[];
 }
 
-function Section({ title, icon, children }: { title: string; icon: string; children: React.ReactNode }) {
-    return (
-        <section className="mb-10">
-            <h2 className="mb-4 flex items-center gap-2 font-display text-xl font-extrabold">
-                <i className={icon} style={{ color: 'var(--accent)' }} /> {title}
-            </h2>
-            {children}
-        </section>
-    );
-}
-
-/** All links hub (source links.html). */
+/** All links hub (source alllinks/links.html): Social → APK Downloads →
+ * Work / Methods → Channels. Social links come from the shared props
+ * (the original's `social_links_context` context processor). */
 export default function LinksIndex({ apk_links, work_methods, channel_links }: Props) {
+    const { social_links } = usePage<{ social_links: SharedSocialLink[] }>().props;
+
     return (
         <Layout>
-            <div className="mx-auto max-w-[860px] py-8">
-                <Section title="Work Methods" icon="fas fa-play-circle">
-                    {work_methods.length ? (
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            {work_methods.map((m) => (
-                                <MethodCard key={m.id} item={m} />
+            <Head title="All Links — MetaIncomeHub" />
+            <div className="links-wrap">
+                {social_links.length > 0 && (
+                    <div className="section">
+                        <h2 className="section-title">
+                            <i className="fas fa-globe" /> Social
+                        </h2>
+                        <div className="social-row">
+                            {social_links.map((link) => (
+                                <a
+                                    key={link.url}
+                                    href={link.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="social-btn tg"
+                                >
+                                    <i className={link.icon_class} /> {link.platform}
+                                </a>
                             ))}
                         </div>
-                    ) : (
-                        <EmptyNote text="No work methods yet." />
-                    )}
-                </Section>
-                <Section title="APK Downloads" icon="fab fa-android">
+                    </div>
+                )}
+
+                <div className="section">
+                    <h2 className="section-title">
+                        <i className="fas fa-mobile-screen-button" /> APK Downloads
+                    </h2>
                     {apk_links.length ? (
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            {apk_links.map((a) => (
-                                <ApkCard key={a.id} item={a} />
-                            ))}
-                        </div>
+                        apk_links.map((a) => <ApkCard key={a.id} item={a} />)
                     ) : (
                         <EmptyNote text="No APK links yet." />
                     )}
-                </Section>
-                <Section title="Our Channels" icon="fas fa-share-nodes">
+                </div>
+
+                <div className="section">
+                    <h2 className="section-title">
+                        <i className="fas fa-briefcase" /> Work / Methods
+                    </h2>
+                    {work_methods.length ? (
+                        work_methods.map((m) => <MethodCard key={m.id} item={m} />)
+                    ) : (
+                        <EmptyNote text="No work methods yet." />
+                    )}
+                </div>
+
+                <div className="section">
+                    <h2 className="section-title">
+                        <i className="fas fa-link" /> Channels
+                    </h2>
                     {channel_links.length ? (
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            {channel_links.map((c) => (
-                                <ChannelCard key={c.id} item={c} />
-                            ))}
-                        </div>
+                        channel_links.map((c) => <ChannelCard key={c.id} item={c} />)
                     ) : (
                         <EmptyNote text="No channels yet." />
                     )}
-                </Section>
+                </div>
             </div>
         </Layout>
     );

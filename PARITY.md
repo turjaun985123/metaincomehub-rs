@@ -41,6 +41,61 @@ Dark bg `#0a0e17`; surfaces `#0f1520/#151d2e/#1c2640/#253252`; brand mint `#00e6
 Font Awesome 6.5; glass cards `rgba(21,29,46,0.7)`; ambient green blobs + grid pattern;
 accent scrollbar/glow. Source of truth: `home/base.html` + `static/css/base.css` + app templates.
 
+## Design parity (user order 2026-12-09 — "make everything exactly as it was")
+
+Audit finding: the first port re-created the look in a fresh 115-line
+`resources/css/app.css` + Tailwind/inline styles instead of carrying the
+original design over. This wave restores the original design wholesale:
+`resources/css/app.css` now contains the original styles **verbatim** —
+`home/base.html`'s `<style>` block (= `static/css/base.css`) plus every
+page template's `extra_head` styles and the inline-style designs of the
+standalone/result templates (converted to classes with identical values).
+Where two templates reuse a class name with different rules, the rules
+are scoped under that page's root wrapper class. Every page's markup was
+rebuilt to its Django template (same structure, same class names, same
+copy) while keeping the RS data wiring, routes, forms and behaviour.
+
+Template → RS page mapping (all restored):
+
+| Original template | RS page | Notes |
+| --- | --- | --- |
+| `home/base.html` | `components/Layout.tsx` | loader bar + overlay, ambient blobs, 60px grid w/ mask, `nav-glass` navbar (logo-text/dot, nav-link order incl. authed Profile/History/Payment Settings, avatar chip / Join Now, hamburger), slide-out mobile menu, `footer-glass` 4-column footer (social icons from shared props). Original's client-side Telegram-guard scripts are the RS telegram-gate middleware (server-side) — same behaviour, different layer. |
+| `home/home.html` | `Home.tsx` | already faithful; kept (+ page title). Admin HomeButtons stay as outline CTAs. |
+| `home/require_telegram.html` | `RequireTelegram.tsx` | standalone again (no site chrome): `.loader` verifying state inside Telegram, guide `.card` + `.steps` with the original copy, `.page-footer`. RS keeps its JSON tg-login call (original used a form POST to the same endpoint). |
+| `home/banned.html` | `Banned.tsx` | standalone danger-theme card, `.info-box` (Reason / Until… / Permanent), original copy. |
+| `templates/400/403/404/500.html` | `Error.tsx` | was the framework's default light page; now the original dark error-card (amber→red gradient code, per-status copy, contact box, Go Home / Contact Admin). |
+| `coins/home.html` | `Coins/Home.tsx` | `.coins-header/.coins-grid/.coin-card/.coin-icon/.tier-tag/.card-receivers/.copy-btn/.card-cta/.empty-state`; `#`-shortcut on the track input restored; coin photo (live-only feature) renders inside `.coin-icon`. |
+| `coins/coin_detail.html` | `Coins/Detail.tsx` | `.coin-detail-wrapper/.coin-hero/.tiers-table/.receiver-card/.submit-cta/.seller-note`. |
+| `coins/order_form.html` | `Coins/OrderForm.tsx` | `.order-form-wrapper/.form-card/.price-display/.file-drop/.submit-btn/.submit-reqs` etc.; flash errors containing "already been used" render the original `.duplicate-error` block again. RS keeps saved-methods-only payment selection (port behaviour). |
+| `coins/order_search.html` | `Coins/Search.tsx` | `.search-wrapper/.result-card/.status-badge…`; status shows the display label; `#`-shortcut restored. |
+| `coins/order_success.html` | `Coins/Success.tsx` | template's inline styles as `.order-success-*` classes (incl. `@keyframes pop`). |
+| `instagram_work/home.html` | `Instagram/Home.tsx` | `.sessions-grid/.session-card/.badge-open/.session-description/.btn-submit/.empty-state`. |
+| `instagram_work/submit.html` | `Instagram/Submit.tsx` | `.submit-wrap/.session-info-bar/.col-spec/.error-box/.form-card/.form-file-label/.btn-submit-form/.submit-reqs`; identity block from shared `telegram_user` prop (original's unauthenticated username input is unreachable behind the RS gate — identity is session-derived); submit button disabled until file + method chosen, as in the original; loader overlay on submit (`data-loader-message`). Handler now fills `open_datetime`/`close_datetime` for the submit view (were empty strings). |
+| `instagram_work/success.html` | `Instagram/Success.tsx` | `.ig-result-*`: icon rows w/ dividers, "Accepted", conditional "Duplicates Skipped". |
+| `instagram_work/closed.html` | `Instagram/Closed.tsx` | `.ig-result-*` danger variant; info card (Status Inactive/Outside open hours, Opens/Closes daily) — `SessionView` gained `is_active` + real open/close datetimes for the closed view. |
+| `alllinks/links.html` | `Links/Index.tsx` | section order restored: Social → APK Downloads → Work / Methods → Channels; `.links-wrap/.link-card/.method-card/.social-btn` (template applies class `tg` to every social button — mirrored). Social links now come from shared props (original context processor). |
+| `alllinks/apk_links.html` / `channel_links.html` / `work_methods.html` | `Links/Apks|Channels|WorkMethods.tsx` | single `.section` + list cards (were invented grids/headings). |
+| `alllinks/about_us.html` | `Links/AboutUs.tsx` | `.page-wrap/.page-icon/.page-content`; content rendered like Django `linebreaks` (paragraphs + `<br>`) without injecting raw HTML. |
+| `payments/settings.html` | `Payments/Settings.tsx` | `.settings-wrap/.form-card/.chip(.selected/.blocked)/.saved-card/.badge-method`; original subtitle copy; feedback via the original `.toast` (was an inline error box); delete asks `confirm()` as in the original. RS keeps its used-today blocked-ids source. |
+| `telegram_auth/profile.html` | `Telegram/Profile.tsx` | `.profile-wrap/.profile-card/.stats-row/.detail-row`; both original links restored (Payment Settings + "View Activity History"). |
+| `telegram_auth/history.html` | `Telegram/History.tsx` | `.history-wrap/.tab-bar` (labels with counts, hash-synced tabs), order cards with screenshot split layout (original's aspect script mirrored), coin name (new additive `coin_names` prop), admin-response boxes, windowed numbered pagination, original empty states. |
+| Django admin overrides (`coins/order/change_list.html`, `_order_card.html`, change form; instagram pick-date/process-report/delete-except-last) | `Admin/*` | the **custom** admin panel keeps all RS features; its order list/detail now use the original admin card design verbatim (`.admin-orders` scope: tab bar, order cards, status badges, number/amount copy chips, card actions). Remaining admin pages (Dashboard, Coins, CoinEdit, Sessions, SessionEdit, Submissions, Users, Configs, Broadcast, PickDate) restyled onto the same design language via `.adm-*` helpers (surface cards, Outfit headings, accent buttons, original input styling); AdminNav restyled to match. |
+
+Shared props (framework-sanctioned `HandleInertiaRequests::share`):
+`telegram_user` (first/last name, username, telegram id — the original
+`telegram_user_context` processor) and `social_links` (active links in
+`order` — `social_links_context`), used by the layout nav/footer, the
+links index and the submit identity block.
+
+Residual differences (all behaviour-preserving): (1) require-telegram
+logs in via JSON fetch instead of the original's form POST (same
+endpoint, same cookie result); (2) admin Orders tabs filter server-side
+in one list (original rendered three pre-paginated panels) — the active
+tab shows the filtered total, other tabs show no count; (3) About Us
+content is escaped text with paragraph breaks, not raw `linebreaks`
+HTML (stored content is plain text); (4) History dates/amounts use the
+RS handlers' existing serialized formats.
+
 ## Inventory — routes (source → target, status)
 Legend: [x] shipped+CI-green · [ ] pending wave · [L] live-proof only
 

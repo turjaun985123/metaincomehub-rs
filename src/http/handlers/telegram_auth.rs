@@ -138,6 +138,16 @@ pub async fn history(user: Authenticated<User>) -> laravel::Result<Page> {
         .paginate(3)
         .await?;
 
+    // The original history template shows each order's coin name
+    // (`order.coin.name`); the paginated orders only carry `coin_id`, so
+    // share the id → name map alongside (design parity, additive prop).
+    let coin_names: std::collections::HashMap<i64, String> = crate::models::Coin::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|c| (c.id, c.name))
+        .collect();
+
     let submissions = Submission::query()
         .filter(Submission::user_id.eq(user.id as i64))
         .order_by(Submission::submitted_at.desc())
@@ -199,6 +209,6 @@ pub async fn history(user: Authenticated<User>) -> laravel::Result<Page> {
 
     Ok(inertia::render(
         "Telegram/History",
-        props! { orders, submission_groups => groups },
+        props! { orders, submission_groups => groups, coin_names },
     ))
 }

@@ -1,4 +1,4 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import AdminNav from '../../components/AdminNav';
@@ -31,34 +31,17 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
 
     return (
         <Layout>
+            <Head title="Admin · Submissions" />
             <div className="mx-auto max-w-[860px] py-8">
-                <h1 className="mb-5 font-display text-2xl font-extrabold">
-                    Admin · <span style={{ color: 'var(--accent)' }}>Submissions</span>
+                <h1 className="adm-title">
+                    Admin · <span>Submissions</span>
                 </h1>
                 <AdminNav current="/admin/submissions/" />
                 {flash?.error && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(239,68,68,0.1)',
-                            border: '1px solid rgba(239,68,68,0.3)',
-                            color: '#fca5a5',
-                        }}
-                    >
-                        {flash.error}
-                    </div>
+                    <div className="adm-error">{flash.error}</div>
                 )}
                 {flash?.status && (
-                    <div
-                        className="mb-4 rounded-[10px] px-4 py-3 text-sm"
-                        style={{
-                            background: 'rgba(0,230,138,0.08)',
-                            border: '1px solid rgba(0,230,138,0.3)',
-                            color: 'var(--accent)',
-                        }}
-                    >
-                        {flash.status}
-                    </div>
+                    <div className="adm-success">{flash.status}</div>
                 )}
 
                 <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -71,8 +54,8 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                                     : '/admin/submissions/',
                             )
                         }
-                        className="rounded-[10px] px-3 py-2 text-sm outline-none"
-                        style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
+                        className="adm-select"
+                        style={{ width: 'auto', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                     >
                         <option value="">All sessions</option>
                         {sessions.map((s) => (
@@ -92,14 +75,10 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             placeholder="Search username"
-                            className="rounded-[10px] px-3 py-2 text-sm outline-none"
-                            style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
+                            className="adm-input"
+                            style={{ width: '200px', padding: '0.5rem 0.8rem', fontSize: '0.88rem' }}
                         />
-                        <button
-                            type="submit"
-                            className="rounded-[10px] px-3.5 py-2 text-sm font-semibold"
-                            style={{ background: 'var(--accent)', color: '#0a0e17' }}
-                        >
+                        <button type="submit" className="adm-btn adm-btn-accent" style={{ padding: '0.5rem 1rem' }}>
                             Search
                         </button>
                     </form>
@@ -109,8 +88,8 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                 </div>
 
                 <div
-                    className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl p-4"
-                    style={{ background: 'var(--card)', border: '1px solid rgba(239,68,68,0.25)' }}
+                    className="adm-card mb-5 flex flex-wrap items-center gap-2"
+                    style={{ borderColor: 'rgba(239,68,68,0.25)' }}
                 >
                     <span className="text-sm font-semibold" style={{ color: '#f87171' }}>
                         <i className="fas fa-triangle-exclamation mr-1.5" /> Delete all except last
@@ -120,8 +99,8 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                         min={0}
                         value={keepLast}
                         onChange={(e) => setKeepLast(e.target.value)}
-                        className="w-20 rounded-lg px-2.5 py-1.5 text-sm outline-none"
-                        style={{ background: '#0a0e17', border: '1px solid var(--border)', color: 'var(--fg)' }}
+                        className="adm-input"
+                        style={{ width: '5.5rem', padding: '0.4rem 0.6rem' }}
                     />
                     <span className="text-sm" style={{ color: 'var(--muted)' }}>
                         submissions{session_id ? ' in the selected session' : ''}
@@ -136,8 +115,8 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                                 });
                             }
                         }}
-                        className="rounded-lg px-3.5 py-1.5 text-sm font-semibold"
-                        style={{ background: 'rgba(239,68,68,0.15)', color: '#f87171' }}
+                        className="adm-btn adm-btn-danger"
+                        style={{ padding: '0.4rem 0.9rem', fontSize: '0.85rem' }}
                     >
                         Delete older
                     </button>
@@ -145,11 +124,7 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
 
                 <div className="flex flex-col gap-2.5">
                     {submissions.map((s) => (
-                        <div
-                            key={s.id}
-                            className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl px-4 py-3 text-sm"
-                            style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-                        >
+                        <div key={s.id} className="adm-card flex flex-wrap items-center gap-x-4 gap-y-1" style={{ padding: '0.8rem 1rem', fontSize: '0.88rem' }}>
                             <span className="font-display font-bold">{s.username}</span>
                             <span style={{ color: 'var(--muted)' }}>{s.session_title}</span>
                             <span style={{ color: 'var(--muted)' }}>{s.target_date}</span>
@@ -159,7 +134,7 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                         </div>
                     ))}
                     {submissions.length === 0 && (
-                        <p className="py-6 text-center text-sm" style={{ color: 'var(--muted)' }}>
+                        <p className="adm-muted" style={{ padding: '1.5rem 0', textAlign: 'center' }}>
                             No submissions found.
                         </p>
                     )}
