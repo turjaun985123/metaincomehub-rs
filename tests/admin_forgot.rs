@@ -64,24 +64,39 @@ async fn make_user(name: &str, email: &str, password: &str, is_admin: bool, reco
     .expect("user")
 }
 
-async fn request_code(app: &Application, telegram_id: &str) {
-    app.post("/admin/forgottenpassword")
+/// The flow state lives in the session, and the test client does not
+/// carry cookies between requests on its own — each step threads
+/// the previous response's cookies forward with `with_cookies_from`.
+async fn request_code(app: &Application, telegram_id: &str) -> laravel::testing::TestResponse {
+    let response = app
+        .post("/admin/forgottenpassword")
         .form([("telegram_id", telegram_id)])
-        .await
-        .assert_redirect_to("/admin/forgottenpassword");
+        .await;
+    response.assert_redirect_to("/admin/forgottenpassword");
+    response
 }
 
 /// Page 1, step 2: confirm the code. A correct code redirects to
 /// the password page; anything else returns to page 1.
-async fn confirm_code(app: &Application, code: &str) -> laravel::testing::TestResponse {
+async fn confirm_code(
+    app: &Application,
+    from: &laravel::testing::TestResponse,
+    code: &str,
+) -> laravel::testing::TestResponse {
     app.post("/admin/forgottenpassword/confirm/")
+        .with_cookies_from(from)
         .form([("code", code)])
         .await
 }
 
 /// Page 2: set the new password (the code is burned only here).
-async fn set_password(app: &Application, password: &str) -> laravel::testing::TestResponse {
+async fn set_password(
+    app: &Application,
+    from: &laravel::testing::TestResponse,
+    password: &str,
+) -> laravel::testing::TestResponse {
     app.post("/admin/forgottenpassword/password/")
+        .with_cookies_from(from)
         .form([("password", password), ("password_confirmation", password)])
         .await
 }
@@ -104,7 +119,7 @@ async fn happy_path_walks_both_pages(app: Application) {
     let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555001)).await;
 
     // Step 1: request by Telegram ID — the code goes to the saved ID.
-    request_code(&app, "555001").await;
+    let step1 = request_code(&app, "555001").await;
     let code = code_sent_to(555001);
 
     // Only the hash is stored, never the code itself.
@@ -118,7 +133,7 @@ async fn happy_path_walks_both_pages(app: Application) {
 
     // A wrong code burns an attempt and stays on page 1.
     let wrong_code = if code == "111111" { "222222" } else { "111111" };
-    confirm_code(&app, wrong_code)
+    confirm_code(&app, &step1, wrong_code)
         .await
         .assert_redirect_to("/admin/forgottenpassword");
     let entry = AdminPasswordReset::query()
@@ -130,17 +145,17 @@ async fn happy_path_walks_both_pages(app: Application) {
     assert!(entry.used_at.is_none(), "confirming must not burn the code");
 
     // The right code confirms → password page.
-    confirm_code(&app, &code)
-        .await
-        .assert_redirect_to("/admin/forgottenpassword/password/");
+    let confirmed = confirm_code(&app, &step1, &code).await;
+    confirmed.assert_redirect_to("/admin/forgottenpassword/password/");
     app.get("/admin/forgottenpassword/password/")
+        .with_cookies_from(&confirmed)
         .await
         .assert_ok()
         .assert_inertia()
         .component("Admin/ForgottenPasswordPassword");
 
     // Page 2 sets the password — and only now is the code burned.
-    set_password(&app, "new-password-1")
+    set_password(&app, &confirmed, "new-password-1")
         .await
         .assert_redirect_to("/admin/login/");
     let after = AdminPasswordReset::query()
@@ -174,13 +189,14 @@ async fn password_page_requires_a_confirmed_code(app: Application) {
         .assert_redirect_to("/admin/forgottenpassword");
 
     // A requested (but unconfirmed) code is not enough either.
-    request_code(&app, "555030").await;
+    let step1 = request_code(&app, "555030").await;
     app.get("/admin/forgottenpassword/password/")
+        .with_cookies_from(&step1)
         .await
         .assert_redirect_to("/admin/forgottenpassword");
 
     // Nor can the password be set without the confirmed state.
-    set_password(&app, "new-password-1")
+    set_password(&app, &step1, "new-password-1")
         .await
         .assert_redirect_to("/admin/forgottenpassword");
 }
@@ -228,11 +244,11 @@ async fn wrong_code_is_rejected_and_burns_an_attempt(app: Application) {
     let _http = fake_telegram!();
     let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555002)).await;
 
-    request_code(&app, "555002").await;
+    let step1 = request_code(&app, "555002").await;
     let real_code = code_sent_to(555002);
     let wrong_code = if real_code == "111111" { "222222" } else { "111111" };
 
-    confirm_code(&app, wrong_code)
+    confirm_code(&app, &step1, wrong_code)
         .await
         .assert_redirect_to("/admin/forgottenpassword");
 
@@ -256,7 +272,7 @@ async fn expired_code_is_rejected(app: Application) {
     let _http = fake_telegram!();
     let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555003)).await;
 
-    request_code(&app, "555003").await;
+    let step1 = request_code(&app, "555003").await;
     let code = code_sent_to(555003);
 
     let mut entry = AdminPasswordReset::query()
@@ -271,7 +287,7 @@ async fn expired_code_is_rejected(app: Application) {
     .expect("expire the code");
 
     // The expired code is rejected at the CONFIRM step already.
-    confirm_code(&app, &code)
+    confirm_code(&app, &step1, &code)
         .await
         .assert_redirect_to("/admin/forgottenpassword");
 
@@ -286,22 +302,20 @@ async fn a_used_code_cannot_be_reused(app: Application) {
     let _http = fake_telegram!();
     let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555004)).await;
 
-    request_code(&app, "555004").await;
+    let step1 = request_code(&app, "555004").await;
     let code = code_sent_to(555004);
 
-    confirm_code(&app, &code)
-        .await
-        .assert_redirect_to("/admin/forgottenpassword/password/");
-    set_password(&app, "new-password-1")
-        .await
-        .assert_redirect_to("/admin/login/");
+    let confirmed = confirm_code(&app, &step1, &code).await;
+    confirmed.assert_redirect_to("/admin/forgottenpassword/password/");
+    let done = set_password(&app, &confirmed, "new-password-1").await;
+    done.assert_redirect_to("/admin/login/");
 
     // Second use of the same code fails and changes nothing: the
     // flow state was cleared on success, and the code itself is used.
-    confirm_code(&app, &code)
+    confirm_code(&app, &done, &code)
         .await
         .assert_redirect_to("/admin/forgottenpassword");
-    set_password(&app, "third-password-1")
+    set_password(&app, &done, "third-password-1")
         .await
         .assert_redirect_to("/admin/forgottenpassword");
 
@@ -323,11 +337,10 @@ async fn code_expiring_before_the_password_submit_fails(app: Application) {
     let _http = fake_telegram!();
     let admin = make_user("boss", "boss@telegram.local", "old-password-1", true, Some(555031)).await;
 
-    request_code(&app, "555031").await;
+    let step1 = request_code(&app, "555031").await;
     let code = code_sent_to(555031);
-    confirm_code(&app, &code)
-        .await
-        .assert_redirect_to("/admin/forgottenpassword/password/");
+    let confirmed = confirm_code(&app, &step1, &code).await;
+    confirmed.assert_redirect_to("/admin/forgottenpassword/password/");
 
     let mut entry = AdminPasswordReset::query()
         .first()
@@ -340,7 +353,7 @@ async fn code_expiring_before_the_password_submit_fails(app: Application) {
     .await
     .expect("expire the code");
 
-    set_password(&app, "new-password-1")
+    set_password(&app, &confirmed, "new-password-1")
         .await
         .assert_redirect_to("/admin/forgottenpassword");
 

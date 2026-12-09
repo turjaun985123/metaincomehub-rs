@@ -79,7 +79,10 @@ pub fn routes(route: &mut Router) {
     route
         .post("/admin/forgottenpassword/confirm/", admin_auth::forgotten_confirm)
         .middleware(Throttle::per_minute(10).bucket("admin-forgotten-confirm"));
-    route.get("/admin/forgottenpassword/password/", admin_auth::forgotten_password_page);
+    route.get(
+        "/admin/forgottenpassword/password/",
+        admin_auth::forgotten_password_page,
+    );
     route
         .post("/admin/forgottenpassword/password/", admin_auth::forgotten_password_set)
         .middleware(Throttle::per_minute(10).bucket("admin-forgotten-password"));
