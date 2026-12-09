@@ -1,8 +1,9 @@
 use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::SecurityHeaders;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, ban_check, telegram_check};
+use crate::http::middleware::{HandleInertiaRequests, ban_check, telegram_check, telegram_framing};
 use crate::models::User;
 use crate::routes;
 
@@ -26,10 +27,22 @@ pub fn configure() -> ApplicationBuilder {
             // tg_web_check must stay JS-readable: the Telegram WebView script
             // refreshes it every 30s (source TelegramCheckMiddleware design).
             middleware.replace(EncryptCookies::except(["tg_web_check"]));
+            // SecurityHeaders moves from the global stack into the web/api
+            // groups (the framework docs' own pattern) so the Telegram
+            // WebApp framing middleware can sit OUTSIDE it in the web
+            // group: SecurityHeaders' `or_insert` would otherwise restore
+            // the X-Frame-Options that telegram_framing removes for
+            // Telegram-frameable public pages. /admin/* keeps SAMEORIGIN.
+            middleware.remove::<SecurityHeaders>();
             middleware.web(|web| {
+                web.prepend(SecurityHeaders);
+                web.prepend(telegram_framing);
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(telegram_check)
                     .append(ban_check);
+            });
+            middleware.api(|api| {
+                api.prepend(SecurityHeaders);
             });
         })
 }

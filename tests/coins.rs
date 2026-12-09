@@ -2,17 +2,28 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 
 use app::http::handlers::coins::{mask_number, mask_username};
-use app::models::{Coin, PriceTier, User};
+use app::models::{Coin, PriceTier, TelegramProfile, User};
 
 async fn make_user(app: &Application) -> User {
     let _ = app;
-    create!(User {
+    let user = create!(User {
         name: "Buyer",
         email: "buyer@telegram.local",
         password: "password-password",
     })
     .await
-    .expect("user")
+    .expect("user");
+    // A production session always has a linked Telegram profile (the
+    // account was created by a Telegram login); the gate treats
+    // profile-less sessions as "no Telegram" (see gate_matrix.rs).
+    create!(TelegramProfile {
+        user_id: user.id as i64,
+        telegram_id: 777001,
+        username: "buyer",
+    })
+    .await
+    .expect("profile");
+    user
 }
 
 async fn make_coin_with_tier() -> (Coin, PriceTier) {
@@ -44,7 +55,12 @@ async fn guests_are_redirected_from_coins(app: Application) {
 async fn coins_home_renders_for_users(app: Application) {
     let user = make_user(&app).await;
     make_coin_with_tier().await;
-    app.get("/coins/").acting_as(&user).await.assert_ok();
+    app.get("/coins/")
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_ok();
 }
 
 #[laravel::test]
@@ -53,6 +69,8 @@ async fn calculate_price_uses_the_matching_tier(app: Application) {
     let (coin, _tier) = make_coin_with_tier().await;
     app.get(format!("/coins/api/calculate/?coin_id={}&amount=5000", coin.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .await
         .assert_ok()
         .assert_json(json!({ "total": 250.0, "price_per_k": 50.0, "tier_label": "1K – 10K" }));
@@ -64,6 +82,8 @@ async fn calculate_price_rejects_out_of_range_amounts(app: Application) {
     let (coin, _tier) = make_coin_with_tier().await;
     app.get(format!("/coins/api/calculate/?coin_id={}&amount=99999", coin.id))
         .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
         .await
         .assert_status(400)
         .assert_json(json!({ "error": "Amount out of range" }));
