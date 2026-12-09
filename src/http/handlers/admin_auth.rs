@@ -105,7 +105,7 @@ const FORGOT_GENERIC_MESSAGE: &str =
     "If that admin account exists and has a recovery Telegram ID saved, a reset code has been sent.";
 const RESET_CODE_TTL_MINUTES: i64 = 10;
 const RESET_MAX_ATTEMPTS: i64 = 5;
-const RESET_HOURLY_CAP: i64 = 5;
+const RESET_HOURLY_CAP: u64 = 5;
 
 #[laravel::input]
 pub struct AdminForgotInput {

@@ -62,7 +62,7 @@ fn parse(input: &str) -> Vec<Segment> {
     let chars: Vec<char> = input.chars().collect();
     let mut segments = Vec::new();
     let mut plain = String::new();
-    let mut flush = |plain: &mut String, segments: &mut Vec<Segment>| {
+    let flush = |plain: &mut String, segments: &mut Vec<Segment>| {
         if !plain.is_empty() {
             segments.push(Segment::Plain(std::mem::take(plain)));
         }

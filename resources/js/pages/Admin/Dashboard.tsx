@@ -43,10 +43,9 @@ export default function AdminDashboard({ stats, recent_orders, recovery_telegram
     const [telegramId, setTelegramId] = useState(recovery_telegram_id);
     const [copied, setCopied] = useState(false);
     const linkRef = useRef<HTMLInputElement>(null);
-    const recoveryUrl =
-        typeof window !== 'undefined'
-            ? `${window.location.origin}/admin/forgottenpassword`
-            : '/admin/forgottenpassword';
+    const recoveryUrl = typeof window !== 'undefined'
+        ? `${window.location.origin}/admin/forgottenpassword`
+        : '/admin/forgottenpassword';
 
     const saveRecoveryId = () => {
         router.post('/admin/security/recovery-telegram/', { telegram_id: telegramId });
