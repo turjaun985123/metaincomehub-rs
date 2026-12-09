@@ -41,10 +41,7 @@ async fn guests_are_sent_to_the_panel_login_from_admin_paths(app: Application) {
 async fn admin_without_trailing_slash_canonicalizes_to_the_dashboard(app: Application) {
     let admin = make_user("boss", "boss@telegram.local", "correct-horse", true).await;
 
-    app.get("/admin")
-        .acting_as(&admin)
-        .await
-        .assert_redirect_to("/admin/");
+    app.get("/admin").acting_as(&admin).await.assert_redirect_to("/admin/");
     app.get("/admin/").acting_as(&admin).await.assert_ok();
 }
 
@@ -64,10 +61,7 @@ async fn login_after_a_deep_link_lands_back_on_the_requested_page(app: Applicati
         .await;
     login.assert_redirect_to("/admin/orders/");
 
-    app.get("/admin/orders/")
-        .with_cookies_from(&login)
-        .await
-        .assert_ok();
+    app.get("/admin/orders/").with_cookies_from(&login).await.assert_ok();
 }
 
 #[laravel::test]

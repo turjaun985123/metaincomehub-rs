@@ -79,8 +79,7 @@ pub async fn login(auth: Auth<User>, session: Session, request: Request) -> lara
     let target = session
         .pull::<String>(ADMIN_INTENDED)
         .filter(|url| {
-            url == "/admin"
-                || (url.starts_with("/admin/") && url != "/admin/login/" && url != "/admin/logout/")
+            url == "/admin" || (url.starts_with("/admin/") && url != "/admin/login/" && url != "/admin/logout/")
         })
         .map(|url| if url == "/admin" { "/admin/".to_string() } else { url })
         .unwrap_or_else(|| "/admin/".to_string());
