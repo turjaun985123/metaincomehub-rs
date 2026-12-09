@@ -67,7 +67,7 @@ jobs:
             # 2026-12-09). PostgreSQL stays the production target and is
             # covered by the Rust job above.
             DB_CONNECTION: sqlite
-            DATABASE_URL: "sqlite://mih-test.sqlite?mode=rwc&journal_mode=wal&busy_timeout=10000"
+            DATABASE_URL: sqlite://mih-test.sqlite?mode=rwc&journal_mode=wal&busy_timeout=10000
         steps:
             - uses: actions/checkout@v7
 
