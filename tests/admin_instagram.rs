@@ -365,8 +365,7 @@ async fn process_report_without_oks_sends_nothing_and_flashes_nothing(app: Appli
         .acting_as(&admin)
         .attach(
             "ok_file",
-            laravel::http::client::Attachment::from_data("nobody\n".as_bytes().to_vec(), "ok.txt")
-                .mime("text/plain"),
+            laravel::http::client::Attachment::from_data("nobody\n".as_bytes().to_vec(), "ok.txt").mime("text/plain"),
         )
         .form([("target_date", &today.to_string())])
         .await;

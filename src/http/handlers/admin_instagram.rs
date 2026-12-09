@@ -1034,19 +1034,12 @@ mod tests {
             total: "5.00".parse().expect("decimal"),
         }];
         let bytes = payment_report_workbook(&["bKash".to_string()], &rows);
-        let mut workbook =
-            calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).expect("workbook");
+        let mut workbook = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).expect("workbook");
         let range = workbook.worksheet_range("Payment Report").expect("sheet");
         let rows: Vec<_> = range.rows().collect();
-        assert_eq!(
-            rows[0][0],
-            calamine::Data::String("Telegram Username".to_string())
-        );
+        assert_eq!(rows[0][0], calamine::Data::String("Telegram Username".to_string()));
         assert_eq!(rows[1][0], calamine::Data::String("@worker".to_string()));
-        assert_eq!(
-            rows[1][1],
-            calamine::Data::String("01700000000".to_string())
-        );
+        assert_eq!(rows[1][1], calamine::Data::String("01700000000".to_string()));
         assert_eq!(rows[1][2], calamine::Data::Float(2.0));
         assert_eq!(rows[1][3], calamine::Data::Float(2.5));
         assert_eq!(rows[1][4], calamine::Data::Float(5.0));
