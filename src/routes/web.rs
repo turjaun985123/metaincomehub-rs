@@ -2,8 +2,8 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_analytics, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram,
-    links, payments, telegram_auth,
+    admin, admin_analytics, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram, links,
+    payments, telegram_auth,
 };
 
 pub fn routes(route: &mut Router) {

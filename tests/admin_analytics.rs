@@ -14,7 +14,7 @@ async fn make_user(email: &str, is_admin: bool) -> User {
     create!(User {
         name: "Person",
         email: email.to_string(),
-        password: <redacted>
+        password: "analytics-test-pass",
         is_admin,
     })
     .await

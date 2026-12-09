@@ -50,7 +50,11 @@ const STAT_CARDS: Array<{ label: string; icon: string; value: (stats: Stats) => 
     { label: 'Coins', icon: 'fa-solid fa-coins', value: (s) => String(s.total_coins) },
 ];
 
-const STATUS_SEGMENTS: Array<{ key: 'orders_pending' | 'orders_approved' | 'orders_cancelled'; label: string; color: string }> = [
+const STATUS_SEGMENTS: Array<{
+    key: 'orders_pending' | 'orders_approved' | 'orders_cancelled';
+    label: string;
+    color: string;
+}> = [
     { key: 'orders_pending', label: 'Pending', color: '#fbbf24' },
     { key: 'orders_approved', label: 'Approved', color: 'var(--accent)' },
     { key: 'orders_cancelled', label: 'Rejected', color: '#f87171' },
@@ -98,7 +102,10 @@ export default function AdminAnalytics({ stats, orders_by_day, submissions_by_da
                     {STAT_CARDS.map((card) => (
                         <div key={card.label} className="adm-card">
                             <div className="flex items-start justify-between gap-2">
-                                <div className="font-display text-3xl font-extrabold" style={{ color: 'var(--accent)' }}>
+                                <div
+                                    className="font-display text-3xl font-extrabold"
+                                    style={{ color: 'var(--accent)' }}
+                                >
                                     {card.value(stats)}
                                 </div>
                                 <i className={card.icon} style={{ color: 'var(--muted)', marginTop: '0.35rem' }} />
@@ -154,10 +161,7 @@ export default function AdminAnalytics({ stats, orders_by_day, submissions_by_da
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
                         {STATUS_SEGMENTS.map((segment) => (
                             <span key={segment.key} className="adm-muted">
-                                <span
-                                    className="ana-dot"
-                                    style={{ background: segment.color }}
-                                />
+                                <span className="ana-dot" style={{ background: segment.color }} />
                                 {segment.label}: <strong style={{ color: 'var(--fg)' }}>{stats[segment.key]}</strong>
                             </span>
                         ))}
@@ -203,8 +207,8 @@ export default function AdminAnalytics({ stats, orders_by_day, submissions_by_da
                     />
                     <p className="adm-muted mt-4">
                         {submissions_by_day.reduce((sum, day) => sum + day.count, 0)} submissions ·{' '}
-                        {submissions_by_day.reduce((sum, day) => sum + day.oks, 0)} OKs in this window · {stats.total_oks}{' '}
-                        OKs all time
+                        {submissions_by_day.reduce((sum, day) => sum + day.oks, 0)} OKs in this window ·{' '}
+                        {stats.total_oks} OKs all time
                     </p>
                 </div>
             </div>

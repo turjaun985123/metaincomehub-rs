@@ -7,7 +7,6 @@
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::numeric::Decimal;
-use laravel::prelude::*;
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use laravel::time::tz::TimeZone;
@@ -62,9 +61,7 @@ fn day_label(date: Date) -> String {
 /// ending today.
 fn last_days(tz: &TimeZone) -> Vec<Date> {
     let today = laravel::now().timestamp().to_zoned_datetime(tz.clone()).date();
-    let start = today
-        .checked_sub((DAY_COUNT - 1).days())
-        .unwrap_or(today);
+    let start = today.checked_sub((DAY_COUNT - 1).days()).unwrap_or(today);
     let mut days = Vec::with_capacity(DAY_COUNT as usize);
     let mut day = start;
     for _ in 0..DAY_COUNT {
@@ -170,12 +167,7 @@ pub async fn analytics(user: Authenticated<User>) -> laravel::Result<Page> {
         .collect();
 
     // ── Headline counters ────────────────────────────────────────
-    let broadcasts_sent: i64 = Broadcast::query()
-        .get()
-        .await?
-        .iter()
-        .map(|b| b.sent_count)
-        .sum();
+    let broadcasts_sent: i64 = Broadcast::query().get().await?.iter().map(|b| b.sent_count).sum();
     let stats = json!({
         "total_orders": orders.len() as i64,
         "approved_revenue": approved_revenue.to_string(),
