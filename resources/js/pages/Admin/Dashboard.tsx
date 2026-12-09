@@ -43,9 +43,7 @@ export default function AdminDashboard({ stats, recent_orders, recovery_telegram
     const [telegramId, setTelegramId] = useState(recovery_telegram_id);
     const [copied, setCopied] = useState(false);
     const linkRef = useRef<HTMLInputElement>(null);
-    const recoveryUrl = typeof window !== 'undefined'
-        ? `${window.location.origin}/admin/forgottenpassword`
-        : '/admin/forgottenpassword';
+    const recoveryUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/admin/forgottenpassword`;
 
     const saveRecoveryId = () => {
         router.post('/admin/security/recovery-telegram/', { telegram_id: telegramId });
@@ -156,16 +154,13 @@ export default function AdminDashboard({ stats, recent_orders, recovery_telegram
                     </Link>
                 </div>
 
-                {/* Security — password recovery (user design 2026-12-09):
-                    the recovery Telegram ID + the unlinked recovery URL
-                    are saved ahead of time, before a password is ever
-                    forgotten. */}
+                {/* Security — password recovery (user design 2026-12-09) */}
                 <h2 className="mt-8 mb-3 font-display text-base font-bold">Security — password recovery</h2>
                 <div className="adm-card">
                     <p className="adm-muted" style={{ marginBottom: '1rem' }}>
-                        <strong style={{ color: 'var(--text)' }}>Before you ever forget your password:</strong> save
-                        your Telegram ID here and copy the recovery link somewhere safe. If you get locked out, open
-                        the recovery link — the bot will send a one-time reset code to this Telegram ID.
+                        {
+                            'Before you ever forget your password, save your Telegram ID here and copy the recovery link somewhere safe. If you get locked out, open the recovery link — the bot will send a one-time reset code to this Telegram ID.'
+                        }
                     </p>
                     <label className="adm-label" htmlFor="recovery-telegram-id">
                         Recovery Telegram ID
