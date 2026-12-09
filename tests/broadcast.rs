@@ -598,3 +598,181 @@ async fn broadcast_detail_preview_props_carry_rendered_html(app: Application) {
         .component("Admin/BroadcastShow")
         .equals("broadcast.text_html", "<strong>Hello</strong> world");
 }
+
+// ── Audit B-H5: delivery claiming ────────────────────────────────────
+
+#[laravel::test]
+async fn claim_for_sending_only_lets_one_caller_win(_app: Application) {
+    let user = make_user("claim@telegram.local", true).await;
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "once only", Broadcast::STATUS_DRAFT, None)
+        .await
+        .expect("broadcast");
+
+    assert!(broadcast::claim_for_sending(created.id).await.expect("first claim"));
+    // A second send request (double-click, duplicate callback) is a
+    // no-op: it must not dispatch the job again.
+    assert!(!broadcast::claim_for_sending(created.id).await.expect("second claim"));
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_QUEUED);
+}
+
+#[laravel::test]
+async fn double_send_request_leaves_the_broadcast_untouched(app: Application) {
+    let _http = client::fake();
+    let admin = make_user("dbl-admin@telegram.local", true).await;
+    let fan = make_user("dbl-fan@telegram.local", false).await;
+    make_profile(&fan, 888, false, false).await;
+    let created = broadcast::create_broadcast(Some(admin.id as i64), 0, "send me once", Broadcast::STATUS_DRAFT, None)
+        .await
+        .expect("broadcast");
+
+    app.post(format!("/admin/broadcast/{}/send/", created.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let after_first = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after_first.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(after_first.sent_count + after_first.failed_count + after_first.blocked_count, 1);
+
+    // The second send POST is a no-op: no new dispatch, no counter or
+    // status change, still exactly one delivery row.
+    app.post(format!("/admin/broadcast/{}/send/", created.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let after_second = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after_second.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(
+        after_second.sent_count + after_second.failed_count + after_second.blocked_count,
+        1
+    );
+    assert_eq!(
+        BroadcastDelivery::query().count().await.expect("count"),
+        1
+    );
+}
+
+/// Chat ids captured by the overlap test's Telegram fake.
+static OVERLAP_SENT: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+
+#[laravel::test]
+async fn overlapping_chunks_deliver_each_message_exactly_once(_app: Application) {
+    let user = make_user("overlap@telegram.local", false).await;
+    for i in 0..10i64 {
+        make_profile(&user, 50_000 + i, false, false).await;
+    }
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        if let Some(chat_id) = request.data()["chat_id"].as_i64() {
+            OVERLAP_SENT.lock().expect("lock").push(chat_id);
+        }
+        client::response().json(json!({ "ok": true, "result": {} }))
+    });
+
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "overlap", Broadcast::STATUS_QUEUED, None)
+        .await
+        .expect("broadcast");
+    // Two chunk runs racing (double dispatch / job retry overlap):
+    // the claiming update must partition the deliveries so each user
+    // is sent exactly one message.
+    let (first, second) = tokio::join!(
+        broadcast::process_chunk("123456:fake-token", created.id, 250),
+        broadcast::process_chunk("123456:fake-token", created.id, 250),
+    );
+    let first = first.expect("chunk one");
+    let second = second.expect("chunk two");
+    assert_eq!(first.processed + second.processed, 10);
+
+    let sent = OVERLAP_SENT.lock().expect("lock");
+    let mine: Vec<i64> = sent.iter().copied().filter(|id| (50_000..50_010).contains(id)).collect();
+    assert_eq!(mine.len(), 10, "each delivery sent exactly once: {mine:?}");
+    let mut unique = mine.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), 10, "no duplicate sends: {mine:?}");
+
+    let still_queued = BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(created.id))
+        .filter(BroadcastDelivery::status.eq(BroadcastDelivery::STATUS_QUEUED.to_string()))
+        .count()
+        .await
+        .expect("count");
+    assert_eq!(still_queued, 0);
+}
+
+#[laravel::test]
+async fn stale_sending_claim_is_reclaimed_and_sent(_app: Application) {
+    use laravel::time::ToSpan;
+
+    let user = make_user("stale@telegram.local", false).await;
+    make_profile(&user, 111, false, false).await;
+    make_profile(&user, 222, false, false).await;
+    let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
+
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "crash recovery", Broadcast::STATUS_QUEUED, None)
+        .await
+        .expect("broadcast");
+    // Simulate a crashed chunk: it claimed the first delivery over
+    // ten minutes ago and never wrote an outcome.
+    let first = BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(created.id))
+        .order_by(BroadcastDelivery::id.asc())
+        .first()
+        .await
+        .expect("query")
+        .expect("delivery");
+    let stale: laravel::time::Timestamp = (laravel::now() - 11.minutes()).into();
+    update!(BroadcastDelivery::query().filter(BroadcastDelivery::id.eq(first.id)) {
+        status: "sending".to_string(),
+        updated_at: stale,
+    })
+    .await
+    .expect("age the claim");
+
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 2);
+    http.assert_sent_count(2);
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(after.sent_count, 2);
+}
+
+#[laravel::test]
+async fn fresh_sending_claim_is_not_stolen(_app: Application) {
+    let user = make_user("fresh-claim@telegram.local", false).await;
+    make_profile(&user, 111, false, false).await;
+    make_profile(&user, 222, false, false).await;
+    let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
+
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "live claim", Broadcast::STATUS_QUEUED, None)
+        .await
+        .expect("broadcast");
+    // A live chunk owns the first delivery right now: this run must
+    // deliver only the queued one and leave the broadcast unfinished.
+    let first = BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(created.id))
+        .order_by(BroadcastDelivery::id.asc())
+        .first()
+        .await
+        .expect("query")
+        .expect("delivery");
+    let now: laravel::time::Timestamp = laravel::now().into();
+    update!(BroadcastDelivery::query().filter(BroadcastDelivery::id.eq(first.id)) {
+        status: "sending".to_string(),
+        updated_at: now,
+    })
+    .await
+    .expect("claim");
+
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 1);
+    assert!(result.remaining, "a live claim keeps the broadcast unfinished");
+    http.assert_sent_count(1);
+    let claimed = BroadcastDelivery::find(first.id).await.expect("query").expect("delivery");
+    assert_eq!(claimed.status, "sending");
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_SENDING);
+}

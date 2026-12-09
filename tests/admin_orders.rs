@@ -29,6 +29,14 @@ async fn make_order(coin: &Coin, order_id: &str, status: &str) -> Order {
     .expect("order")
 }
 
+/// App variant with the bot configured, so order-status DMs would
+/// really be attempted (and counted by the HTTP fake).
+fn app_with_telegram() -> Application {
+    app::testing::configure()
+        .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
+        .create()
+}
+
 async fn make_coin() -> Coin {
     create!(Coin {
         name: "AdminCoin",
@@ -544,4 +552,213 @@ async fn orders_list_and_detail_render(app: Application) {
         .acting_as(&admin)
         .await
         .assert_not_found();
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn quick_action_on_decided_order_changes_nothing_and_sends_no_dm(app: Application) {
+    // Audit B-H2 (admin half): only PENDING orders may transition. A
+    // quick action on an approved order must not flip it, must not
+    // count as a transition, and must not DM the buyer again.
+    let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
+    let admin = make_user("qa2-admin@telegram.local", true).await;
+    let buyer = make_user("qa2-buyer@telegram.local", false).await;
+    create!(TelegramProfile {
+        user_id: buyer.id as i64,
+        telegram_id: 606060,
+        username: "decidedbuyer",
+    })
+    .await
+    .expect("profile");
+    let coin = make_coin().await;
+    create!(Order {
+        order_id: "MIH-DECIDED".to_string(),
+        coin_id: coin.id,
+        telegram_username: "@decidedbuyer".to_string(),
+        user_id: Some(buyer.id as i64),
+        coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
+        total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
+        status: "approved".to_string(),
+    })
+    .await
+    .expect("order");
+
+    for action in ["approve", "cancel"] {
+        app.post("/admin/coins/order/MIH-DECIDED/quick-action/")
+            .acting_as(&admin)
+            .json(json!({ "action": action }))
+            .await
+            .assert_ok()
+            .assert_json(json!({
+                "ok": false,
+                "error": "Order is not pending",
+                "new_status": "approved",
+                "order_id": "MIH-DECIDED",
+            }));
+    }
+    http.assert_sent_count(0);
+    let after = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(after.status, "approved");
+}
+
+#[laravel::test]
+async fn bulk_action_counts_only_real_transitions(app: Application) {
+    // Audit B-H2: bulk actions transition only the pending orders in
+    // the selection; already-decided orders are untouched and the
+    // reported count is the number actually transitioned.
+    let _http = client::fake();
+    let admin = make_user("bulk2-admin@telegram.local", true).await;
+    let coin = make_coin().await;
+    let pending = make_order(&coin, "MIH-MIX01", "pending").await;
+    let approved = make_order(&coin, "MIH-MIX02", "approved").await;
+    let cancelled = make_order(&coin, "MIH-MIX03", "cancelled").await;
+
+    app.post("/admin/orders/bulk/")
+        .acting_as(&admin)
+        .json(json!({ "action": "cancel", "order_ids": [pending.id, approved.id, cancelled.id] }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true, "updated": 1 }));
+
+    let statuses: Vec<String> = Order::query()
+        .order_by(Order::id.asc())
+        .get()
+        .await
+        .expect("orders")
+        .iter()
+        .map(|o| o.status.clone())
+        .collect();
+    assert_eq!(
+        statuses,
+        vec!["cancelled".to_string(), "approved".to_string(), "cancelled".to_string()]
+    );
+}
+
+#[laravel::test]
+async fn orders_index_search_status_and_second_page(app: Application) {
+    // Audit P-H1: search + status filter + pagination over more than
+    // one page of orders, all resolved by the index endpoint.
+    let admin = make_user("idx-admin@telegram.local", true).await;
+    let coin = make_coin().await;
+    for i in 1..=12 {
+        create!(Order {
+            order_id: format!("MIH-SEEK{i:02}"),
+            coin_id: coin.id,
+            telegram_username: "@seekme".to_string(),
+            coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            status: "pending".to_string(),
+        })
+        .await
+        .expect("order");
+    }
+    for i in 1..=3 {
+        create!(Order {
+            order_id: format!("MIH-SEEKX{i}"),
+            coin_id: coin.id,
+            telegram_username: "@seekme".to_string(),
+            coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            status: "approved".to_string(),
+        })
+        .await
+        .expect("order");
+    }
+    make_order(&coin, "MIH-OTHER1", "pending").await;
+
+    app.get("/admin/orders/?q=seekme&status=pending&page=2")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Orders")
+        .equals("total", 12)
+        .equals("counts.all", 15)
+        .equals("counts.pending", 12)
+        .equals("counts.approved", 3)
+        .equals("page", 2)
+        .equals("pages", 2)
+        .has_count("orders", 2);
+}
+
+#[laravel::test]
+async fn order_payment_amount_keeps_six_decimal_places(_app: Application) {
+    // Audit B-M7: per-payment amounts store at decimal(18,6) like the
+    // order total (migration 000016) — a 6dp amount round-trips exact.
+    let coin = make_coin().await;
+    let order = make_order(&coin, "MIH-PAY6DP", "pending").await;
+    let global = create!(app::models::GlobalPaymentMethod {
+        name: "bKash6",
+        description: "",
+        is_active: true,
+    })
+    .await
+    .expect("global");
+    create!(app::models::OrderPayment {
+        order_id: order.id,
+        payment_method_id: global.id,
+        user_number: "01700000000".to_string(),
+        amount: "123.123456".parse::<laravel::numeric::Decimal>().expect("decimal"),
+        is_global: true,
+    })
+    .await
+    .expect("payment");
+
+    let stored = app::models::OrderPayment::query()
+        .first()
+        .await
+        .expect("query")
+        .expect("payment");
+    assert_eq!(
+        stored.amount,
+        "123.123456".parse::<laravel::numeric::Decimal>().expect("decimal")
+    );
+}
+
+#[laravel::test]
+async fn malformed_coin_json_payloads_keep_existing_children(app: Application) {
+    // Audit B-M12: a malformed tiers_json / receivers_json must be a
+    // validation error that changes NOTHING — never an empty list
+    // that wipes the coin's tiers and receivers on save.
+    let admin = make_user("b12-admin@telegram.local", true).await;
+    app.post("/admin/coins/new/")
+        .acting_as(&admin)
+        .form([
+            ("name", "GuardCoin"),
+            ("description", "desc"),
+            ("is_active", "true"),
+            ("order", "1"),
+            ("require_sender_token", "false"),
+            ("sender_token_label", "Coupon"),
+            ("tiers_json", r#"[{"min_k":"1","max_k":"10","price_per_k":"50.00"}]"#),
+            ("receivers_json", r#"[{"username":"@recv","note":"main"}]"#),
+        ])
+        .await
+        .assert_redirect_to("/admin/coins/");
+    let coin = Coin::query().first().await.expect("query").expect("coin");
+
+    let edit = format!("/admin/coins/{}/edit/", coin.id);
+    for (tiers_json, receivers_json) in [
+        ("not-json", r#"[{"username":"@recv","note":"main"}]"#),
+        (r#"[{"min_k":"1","max_k":"10","price_per_k":"50.00"}]"#, "{broken"),
+    ] {
+        app.post(&edit)
+            .acting_as(&admin)
+            .form([
+                ("name", "GuardCoin"),
+                ("description", "desc"),
+                ("is_active", "true"),
+                ("order", "1"),
+                ("require_sender_token", "false"),
+                ("sender_token_label", "Coupon"),
+                ("tiers_json", tiers_json),
+                ("receivers_json", receivers_json),
+            ])
+            .await
+            .assert_redirect_to(&edit);
+        assert_eq!(PriceTier::query().count().await.expect("count"), 1, "tiers wiped by {tiers_json}");
+        assert_eq!(
+            app::models::ReceiverAccount::query().count().await.expect("count"),
+            1,
+            "receivers wiped by {receivers_json}"
+        );
+    }
 }

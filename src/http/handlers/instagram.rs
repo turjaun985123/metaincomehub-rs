@@ -23,6 +23,10 @@ use crate::models::{
 use crate::services::telegram;
 
 const EXCEL_MAX_SIZE: u64 = 10 * 1024 * 1024;
+/// Parsed-row cap for one submission workbook (audit S-F4/B-M16):
+/// the 10 MB size cap alone admits ~1M tiny rows, each becoming a
+/// database row — reject anything past this before anything is stored.
+const MAX_PARSED_ROWS: usize = 10_000;
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -247,8 +251,12 @@ fn cell_string(cell: &Data) -> String {
         Data::String(s) => s.trim().to_string(),
         Data::Int(i) => i.to_string(),
         Data::Float(f) => {
-            if f.is_finite() && *f == f.trunc() {
-                format!("{f:.1}")
+            // Integral floats format WITHOUT a decimal suffix (audit
+            // B-M8): the report matcher reads OK-list cells with
+            // `f.to_string()` ("12345"), so a numeric username stored
+            // as "12345.0" could never match and never be paid.
+            if f.is_finite() && *f == f.trunc() && f.abs() < 9_007_199_254_740_992.0 {
+                format!("{}", *f as i64)
             } else {
                 f.to_string()
             }
@@ -396,89 +404,104 @@ pub async fn submit_store(
     if !row_errors.is_empty() {
         return render_submit(&user, &ctx, row_errors).await;
     }
-
-    // ── Dedup against today's existing usernames (case-insensitive) ──
-    let todays = Submission::query()
-        .filter(Submission::session_id.eq(ctx.session.id))
-        .filter(Submission::target_date.eq(ctx.target))
-        .get()
-        .await?;
-    let mut existing_usernames: HashSet<String> = HashSet::new();
-    for sub in &todays {
-        let lines = SubmissionLine::query()
-            .filter(SubmissionLine::submission_id.eq(sub.id))
-            .get()
-            .await?;
-        for line in lines {
-            existing_usernames.insert(line.username.to_lowercase());
-        }
+    if parsed_rows.len() > MAX_PARSED_ROWS {
+        return render_submit(
+            &user,
+            &ctx,
+            vec![format!(
+                "This workbook has too many rows ({}). At most {MAX_PARSED_ROWS} rows can be submitted at once.",
+                parsed_rows.len()
+            )],
+        )
+        .await;
     }
 
-    // ── Save submission + payments + non-duplicate rows ─────────────
-    let mut submission = create!(Submission {
-        session_id: ctx.session.id,
-        target_date: ctx.target,
-        telegram_username: telegram_username.clone(),
-        user_id: Some(user.id as i64),
-        id_count: 0,
-        uploaded_file_name: file_name.clone(),
-        submitted_at: laravel::now(),
-        ip_address: Some(client_ip),
-    })
-    .await?;
-
-    let used = used_method_ids(user.id as i64, ctx.session.id, &ctx.target).await?;
-    if !selected_ids.is_empty() {
-        let saved = UserPaymentMethod::query()
-            .filter(UserPaymentMethod::user_id.eq(user.id as i64))
-            .filter(UserPaymentMethod::is_active.eq(true))
+    // ── Dedup + save, atomically (audit P-H5/B-H4b) ─────────────────
+    // The session-date's existing usernames come from ONE query (the
+    // day's submission ids as a subquery — no per-submission row
+    // loads), and the dedup check plus the submission/payment/line
+    // creation run inside ONE transaction so two concurrent submits
+    // cannot both pass the check with the same usernames.
+    let user_id = user.id as i64;
+    let (ok_count, dup_count, non_dup_rows) = laravel::db::transaction(async |_tx| {
+        let todays_ids = Submission::query()
+            .filter(Submission::session_id.eq(ctx.session.id))
+            .filter(Submission::target_date.eq(ctx.target))
+            .select_column(Submission::id);
+        let existing_lines = SubmissionLine::query()
+            .filter(SubmissionLine::submission_id.is_in(todays_ids))
             .get()
             .await?;
-        let globals = GlobalPaymentMethod::query()
-            .filter(GlobalPaymentMethod::is_active.eq(true))
-            .get()
-            .await?;
-        for method in &saved {
-            if selected_ids.contains(&method.id)
-                && globals.iter().any(|g| g.id == method.global_method_id)
-                && !used.contains(&method.global_method_id)
-            {
-                create!(SubmissionPayment {
-                    submission_id: submission.id,
-                    payment_method_id: method.global_method_id,
-                    payment_number: method.account_number.clone(),
-                    is_global: true,
-                })
-                .await?;
-            }
-        }
-    }
+        let mut existing_usernames: HashSet<String> =
+            existing_lines.iter().map(|line| line.username.to_lowercase()).collect();
 
-    let mut ok_count: i64 = 0;
-    let mut dup_count: i64 = 0;
-    let mut seen_in_file: HashSet<String> = HashSet::new();
-    let mut non_dup_rows: Vec<&(String, serde_json::Map<String, serde_json::Value>)> = Vec::new();
-    for row in &parsed_rows {
-        let lower = row.0.to_lowercase();
-        if existing_usernames.contains(&lower) || seen_in_file.contains(&lower) {
-            dup_count += 1;
-        } else {
-            existing_usernames.insert(lower.clone());
-            seen_in_file.insert(lower);
-            ok_count += 1;
-            non_dup_rows.push(row);
-        }
-    }
-    for (uname, row_map) in &non_dup_rows {
-        create!(SubmissionLine {
-            submission_id: submission.id,
-            username: uname.to_string(),
-            row_data: serde_json::Value::Object((*row_map).clone()),
-            is_duplicate: false,
+        let mut submission = create!(Submission {
+            session_id: ctx.session.id,
+            target_date: ctx.target,
+            telegram_username: telegram_username.clone(),
+            user_id: Some(user_id),
+            id_count: 0,
+            uploaded_file_name: file_name.clone(),
+            submitted_at: laravel::now(),
+            ip_address: Some(client_ip.clone()),
         })
         .await?;
-    }
-    update!(submission { id_count: ok_count }).await?;
+
+        let used = used_method_ids(user_id, ctx.session.id, &ctx.target).await?;
+        if !selected_ids.is_empty() {
+            let saved = UserPaymentMethod::query()
+                .filter(UserPaymentMethod::user_id.eq(user_id))
+                .filter(UserPaymentMethod::is_active.eq(true))
+                .get()
+                .await?;
+            let globals = GlobalPaymentMethod::query()
+                .filter(GlobalPaymentMethod::is_active.eq(true))
+                .get()
+                .await?;
+            for method in &saved {
+                if selected_ids.contains(&method.id)
+                    && globals.iter().any(|g| g.id == method.global_method_id)
+                    && !used.contains(&method.global_method_id)
+                {
+                    create!(SubmissionPayment {
+                        submission_id: submission.id,
+                        payment_method_id: method.global_method_id,
+                        payment_number: method.account_number.clone(),
+                        is_global: true,
+                    })
+                    .await?;
+                }
+            }
+        }
+
+        let mut ok_count: i64 = 0;
+        let mut dup_count: i64 = 0;
+        let mut seen_in_file: HashSet<String> = HashSet::new();
+        let mut non_dup_rows: Vec<(String, serde_json::Map<String, serde_json::Value>)> = Vec::new();
+        for row in &parsed_rows {
+            let lower = row.0.to_lowercase();
+            if existing_usernames.contains(&lower) || seen_in_file.contains(&lower) {
+                dup_count += 1;
+            } else {
+                existing_usernames.insert(lower.clone());
+                seen_in_file.insert(lower);
+                ok_count += 1;
+                non_dup_rows.push(row.clone());
+            }
+        }
+        for (uname, row_map) in &non_dup_rows {
+            create!(SubmissionLine {
+                submission_id: submission.id,
+                username: uname.clone(),
+                row_data: serde_json::Value::Object(row_map.clone()),
+                is_duplicate: false,
+            })
+            .await?;
+        }
+        update!(submission { id_count: ok_count }).await?;
+        Ok::<_, laravel::Error>((ok_count, dup_count, non_dup_rows))
+    })
+    .await?;
 
     // ── Forward to Telegram (background, source behaviour) ──────────
     if ok_count > 0 {

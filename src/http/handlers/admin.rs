@@ -191,7 +191,7 @@ async fn broadcast_view(item: &Broadcast) -> BroadcastView {
 /// Broadcast compose page + history (live-only feature).
 pub async fn broadcast_index(user: Authenticated<User>) -> laravel::Result<Page> {
     require_admin(&user)?;
-    let audience_count = broadcast::audience().await?.len() as i64;
+    let audience_count = broadcast::audience_count().await?;
     let items = Broadcast::query()
         .order_by(Broadcast::id.desc())
         .limit(20)
@@ -282,7 +282,13 @@ pub async fn broadcast_show(user: Authenticated<User>, Params(id): Params<i64>) 
         .limit(100)
         .get()
         .await?;
-    let profiles = TelegramProfile::query().get().await?;
+    // Only the shown deliveries' profiles (audit P-M3) — the page
+    // renders at most 100 rows, never the whole profile table.
+    let profile_ids: Vec<i64> = deliveries.iter().map(|d| d.telegram_profile_id).collect();
+    let profiles = TelegramProfile::query()
+        .filter(TelegramProfile::id.is_in(profile_ids))
+        .get()
+        .await?;
     let delivery_views: Vec<serde_json::Value> = deliveries
         .iter()
         .map(|d| {
@@ -304,18 +310,17 @@ pub async fn broadcast_show(user: Authenticated<User>, Params(id): Params<i64>) 
     ))
 }
 
-/// Confirm + queue a broadcast (the explicit send step).
+/// Confirm + queue a broadcast (the explicit send step). The claim is
+/// one conditional update (audit B-H5): only the request that flips
+/// the broadcast out of its sendable states dispatches the job — a
+/// double-click or a duplicate request is a no-op.
 pub async fn broadcast_send(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     require_admin(&user)?;
-    let mut item = Broadcast::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    if item.status != Broadcast::STATUS_DRAFT && item.status != Broadcast::STATUS_AWAITING_CONFIRMATION {
+    let item = Broadcast::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    if !broadcast::claim_for_sending(item.id).await? {
         inertia::flash("error", "This broadcast can no longer be sent.")?;
         return Ok(Redirect::to(format!("/admin/broadcast/{}/", item.id)).into_response());
     }
-    update!(item {
-        status: Broadcast::STATUS_QUEUED.to_string(),
-    })
-    .await?;
     SendBroadcast { broadcast_id: item.id }.dispatch().await?;
     inertia::flash("status", "Broadcast queued — sending has started.")?;
     Ok(Redirect::to(format!("/admin/broadcast/{}/", item.id)).into_response())
@@ -357,12 +362,7 @@ pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
             .count().await?,
         "submissions": crate::models::Submission::query().count().await?,
         "broadcasts": Broadcast::query().count().await?,
-        "broadcasts_sent": Broadcast::query()
-            .get()
-            .await?
-            .iter()
-            .map(|b| b.sent_count)
-            .sum::<i64>(),
+        "broadcasts_sent": Broadcast::query().sum(Broadcast::sent_count).await?.unwrap_or(0),
     });
     // Recent activity: the five newest orders, rendered with the same
     // view as the Orders changelist (data already exposed there).
@@ -399,14 +399,31 @@ struct AdminOrderView {
 }
 
 async fn order_view(order: &crate::models::Order) -> AdminOrderView {
-    let coin = Coin::find(order.coin_id).await.ok().flatten();
-    let username = match order.user_id {
+    let coins = Coin::find(order.coin_id).await.ok().flatten().into_iter().collect::<Vec<_>>();
+    let profiles = match order.user_id {
         Some(uid) => TelegramProfile::query()
             .filter(TelegramProfile::user_id.eq(uid))
-            .first()
+            .get()
             .await
-            .ok()
-            .flatten()
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    order_view_loaded(order, &coins, &profiles)
+}
+
+/// `order_view` against batch-loaded coins/profiles (audit P-H1): the
+/// Orders changelist loads the page slice's relations in two queries
+/// instead of two queries per rendered row.
+fn order_view_loaded(
+    order: &crate::models::Order,
+    coins: &[Coin],
+    profiles: &[TelegramProfile],
+) -> AdminOrderView {
+    let coin = coins.iter().find(|c| c.id == order.coin_id);
+    let username = match order.user_id {
+        Some(uid) => profiles
+            .iter()
+            .find(|p| p.user_id == uid)
             .map(|p| p.display_name())
             .unwrap_or_else(|| order.telegram_username.clone()),
         None => order.telegram_username.clone(),
@@ -414,7 +431,7 @@ async fn order_view(order: &crate::models::Order) -> AdminOrderView {
     AdminOrderView {
         id: order.id,
         order_id: order.order_id.clone(),
-        coin_name: coin.map(|c| c.name).unwrap_or_default(),
+        coin_name: coin.map(|c| c.name.clone()).unwrap_or_default(),
         username,
         sender_token: order.sender_token.clone(),
         amount_k: crate::models::format_k(&order.coin_amount_k()),
@@ -443,46 +460,73 @@ struct OrderCounts {
     cancelled: i64,
 }
 
+/// Count orders in SQL for one (optional) status over the
+/// search-filtered set (audit P-H1).
+async fn count_orders(q: Option<&str>, status: Option<&str>) -> laravel::Result<i64> {
+    let mut builder = crate::models::Order::query();
+    if let Some(q) = q {
+        builder = builder.filter(
+            crate::models::Order::order_id.contains(q)
+                | crate::models::Order::telegram_username.contains(q)
+                | crate::models::Order::sender_token.contains(q),
+        );
+    }
+    if let Some(status) = status {
+        builder = builder.filter(crate::models::Order::status.eq(status.to_string()));
+    }
+    Ok(builder.count().await? as i64)
+}
+
 /// Source OrderAdmin changelist: card list, status filter, search,
-/// 10 per page, newest first.
+/// 10 per page, newest first. Filtering, counting and pagination all
+/// happen in SQL (audit P-H1); the text search uses the builder's
+/// case-insensitive `contains` (LIKE / ILIKE), matching the previous
+/// in-memory lowercase substring semantics.
 pub async fn orders_index(user: Authenticated<User>, Query(query): Query<OrdersQuery>) -> laravel::Result<Page> {
     require_admin(&user)?;
     let page = query.page.unwrap_or(1).max(1);
     let per_page: i64 = 10;
+    let q = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let status_filter = query.status.as_deref().filter(|s| !s.is_empty());
 
-    let mut all = crate::models::Order::query()
-        .order_by(crate::models::Order::id.desc())
+    let counts = OrderCounts {
+        all: count_orders(q, None).await?,
+        pending: count_orders(q, Some(crate::models::Order::STATUS_PENDING)).await?,
+        approved: count_orders(q, Some(crate::models::Order::STATUS_APPROVED)).await?,
+        cancelled: count_orders(q, Some(crate::models::Order::STATUS_CANCELLED)).await?,
+    };
+    let total = match status_filter {
+        Some(status) => count_orders(q, Some(status)).await?,
+        None => counts.all,
+    };
+    let pages = (total + per_page - 1) / per_page.max(1);
+
+    let mut builder = crate::models::Order::query().order_by(crate::models::Order::id.desc());
+    if let Some(q) = q {
+        builder = builder.filter(
+            crate::models::Order::order_id.contains(q)
+                | crate::models::Order::telegram_username.contains(q)
+                | crate::models::Order::sender_token.contains(q),
+        );
+    }
+    if let Some(status) = status_filter {
+        builder = builder.filter(crate::models::Order::status.eq(status.to_string()));
+    }
+    let slice = builder
+        .offset(((page - 1) * per_page) as u64)
+        .limit(per_page as u64)
         .get()
         .await?;
-    if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let needle = q.to_lowercase();
-        all.retain(|o| {
-            o.order_id.to_lowercase().contains(&needle)
-                || o.telegram_username.to_lowercase().contains(&needle)
-                || o.sender_token.to_lowercase().contains(&needle)
-        });
-    }
-    let count_status = |status: &str| all.iter().filter(|o| o.status == status).count() as i64;
-    let counts = OrderCounts {
-        all: all.len() as i64,
-        pending: count_status(crate::models::Order::STATUS_PENDING),
-        approved: count_status(crate::models::Order::STATUS_APPROVED),
-        cancelled: count_status(crate::models::Order::STATUS_CANCELLED),
-    };
-    if let Some(status) = query.status.as_deref().filter(|s| !s.is_empty()) {
-        all.retain(|o| o.status == status);
-    }
-    let total = all.len() as i64;
-    let pages = (total + per_page - 1) / per_page.max(1);
-    let slice: Vec<_> = all
-        .into_iter()
-        .skip(((page - 1) * per_page) as usize)
-        .take(per_page as usize)
-        .collect();
-    let mut views = Vec::with_capacity(slice.len());
-    for order in &slice {
-        views.push(order_view(order).await);
-    }
+
+    // Batch-load the slice's coins + profiles (two queries total).
+    let coin_ids: Vec<i64> = slice.iter().map(|o| o.coin_id).collect();
+    let coins = Coin::query().filter(Coin::id.is_in(coin_ids)).get().await?;
+    let user_ids: Vec<i64> = slice.iter().filter_map(|o| o.user_id).collect();
+    let profiles = TelegramProfile::query()
+        .filter(TelegramProfile::user_id.is_in(user_ids))
+        .get()
+        .await?;
+    let views: Vec<AdminOrderView> = slice.iter().map(|o| order_view_loaded(o, &coins, &profiles)).collect();
 
     Ok(inertia::render(
         "Admin/Orders",
@@ -568,10 +612,27 @@ pub async fn order_quick_action(
         "cancel" => crate::models::Order::STATUS_CANCELLED,
         _ => return Ok(admin_json(200, json!({ "ok": false, "error": "Unknown action" }))),
     };
-    update!(order {
+    // Only PENDING orders may transition (audit B-H2): a stale click
+    // on an already-decided order changes nothing and sends no DM.
+    // The conditional update makes the check atomic.
+    let flipped = update!(crate::models::Order::query()
+        .filter(crate::models::Order::id.eq(order.id))
+        .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_PENDING.to_string())) {
         status: new_status.to_string(),
     })
     .await?;
+    if flipped == 0 {
+        return Ok(admin_json(
+            200,
+            json!({
+                "ok": false,
+                "error": "Order is not pending",
+                "new_status": order.status,
+                "order_id": order.order_id,
+            }),
+        ));
+    }
+    order.status = new_status.to_string();
     let _ = crate::services::telegram::notify_order_status(telegram_config.bot_token(), &order).await;
     Ok(admin_json(
         200,
@@ -599,13 +660,22 @@ pub async fn orders_bulk(
         .as_array()
         .map(|items| items.iter().filter_map(|v| v.as_i64()).collect())
         .unwrap_or_default();
+    // Only PENDING orders transition (audit B-H2); the reported count
+    // is the number actually transitioned, and only those buyers are
+    // notified.
     let mut updated = 0;
     for id in ids {
         if let Some(mut order) = crate::models::Order::find(id).await? {
-            update!(order {
+            let flipped = update!(crate::models::Order::query()
+                .filter(crate::models::Order::id.eq(order.id))
+                .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_PENDING.to_string())) {
                 status: new_status.to_string(),
             })
             .await?;
+            if flipped == 0 {
+                continue;
+            }
+            order.status = new_status.to_string();
             let _ = crate::services::telegram::notify_order_status(telegram_config.bot_token(), &order).await;
             updated += 1;
         }
@@ -738,7 +808,11 @@ fn parse_tier_inputs(
     let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
         return Ok(vec![]);
     };
-    let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+    // Malformed JSON is a validation error, never an empty list
+    // (audit B-M12): the save replaces children wholesale, so a
+    // silently-empty parse would delete every existing tier.
+    let tiers: Vec<serde_json::Value> =
+        serde_json::from_str(raw).map_err(|_| "Tiers payload is not valid JSON.".to_string())?;
     let mut parsed = Vec::with_capacity(tiers.len());
     for (i, tier) in tiers.iter().enumerate() {
         let n = i + 1;
@@ -774,6 +848,15 @@ fn parse_tier_inputs(
     Ok(parsed)
 }
 
+/// Parse + validate the `receivers_json` payload. Like tiers, a
+/// malformed payload is an error (audit B-M12), never an empty list.
+fn parse_receiver_inputs(raw: Option<&str>) -> Result<Vec<serde_json::Value>, String> {
+    let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Ok(vec![]);
+    };
+    serde_json::from_str(raw).map_err(|_| "Receivers payload is not valid JSON.".to_string())
+}
+
 async fn save_coin_children(
     coin_id: i64,
     tiers: &[(
@@ -781,7 +864,7 @@ async fn save_coin_children(
         laravel::numeric::Decimal,
         laravel::numeric::Decimal,
     )],
-    input: &CoinFormInput,
+    receivers: &[serde_json::Value],
 ) -> laravel::Result<()> {
     // Replace tiers + receivers wholesale (inline-editing semantics).
     for tier in crate::models::PriceTier::query()
@@ -807,16 +890,13 @@ async fn save_coin_children(
         })
         .await?;
     }
-    if let Some(raw) = input.receivers_json.as_deref().filter(|s| !s.trim().is_empty()) {
-        let receivers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
-        for receiver in receivers {
-            create!(crate::models::ReceiverAccount {
-                coin_id,
-                username: receiver["username"].as_str().unwrap_or_default().to_string(),
-                note: receiver["note"].as_str().unwrap_or_default().to_string(),
-            })
-            .await?;
-        }
+    for receiver in receivers {
+        create!(crate::models::ReceiverAccount {
+            coin_id,
+            username: receiver["username"].as_str().unwrap_or_default().to_string(),
+            note: receiver["note"].as_str().unwrap_or_default().to_string(),
+        })
+        .await?;
     }
     Ok(())
 }
@@ -836,6 +916,13 @@ pub async fn coin_store(user: Authenticated<User>, request: Request) -> laravel:
             return Ok(Redirect::to("/admin/coins/new/").into_response());
         }
     };
+    let receivers = match parse_receiver_inputs(input.receivers_json.as_deref()) {
+        Ok(receivers) => receivers,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to("/admin/coins/new/").into_response());
+        }
+    };
     let coin = create!(Coin {
         name,
         description: input.description.clone().unwrap_or_default(),
@@ -849,7 +936,7 @@ pub async fn coin_store(user: Authenticated<User>, request: Request) -> laravel:
             .unwrap_or_else(|| "Sender Username / Coupon Code".to_string()),
     })
     .await?;
-    save_coin_children(coin.id, &tiers, &input).await?;
+    save_coin_children(coin.id, &tiers, &receivers).await?;
     inertia::flash("status", "Coin created.")?;
     Ok(Redirect::to("/admin/coins/").into_response())
 }
@@ -874,6 +961,13 @@ pub async fn coin_update(
             return Ok(Redirect::to(format!("/admin/coins/{id}/edit/")).into_response());
         }
     };
+    let receivers = match parse_receiver_inputs(input.receivers_json.as_deref()) {
+        Ok(receivers) => receivers,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to(format!("/admin/coins/{id}/edit/")).into_response());
+        }
+    };
     update!(coin {
         name,
         description: input.description.clone().unwrap_or_default(),
@@ -887,7 +981,7 @@ pub async fn coin_update(
             .unwrap_or_else(|| "Sender Username / Coupon Code".to_string()),
     })
     .await?;
-    save_coin_children(id, &tiers, &input).await?;
+    save_coin_children(id, &tiers, &receivers).await?;
     inertia::flash("status", "Coin updated.")?;
     Ok(Redirect::to("/admin/coins/").into_response())
 }
@@ -911,21 +1005,7 @@ pub async fn coin_delete(user: Authenticated<User>, Params(id): Params<i64>) -> 
         }
         order.delete().await?;
     }
-    save_coin_children(
-        id,
-        &[],
-        &CoinFormInput {
-            name: None,
-            description: None,
-            is_active: None,
-            order: None,
-            require_sender_token: None,
-            sender_token_label: None,
-            tiers_json: None,
-            receivers_json: None,
-        },
-    )
-    .await?;
+    save_coin_children(id, &[], &[]).await?;
     coin.delete().await?;
     inertia::flash("status", "Coin deleted.")?;
     Ok(Redirect::to("/admin/coins/").into_response())

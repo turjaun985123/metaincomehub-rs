@@ -524,3 +524,250 @@ async fn configs_singletons_and_report_marks(app: Application) {
     app.get("/admin/submissions/").acting_as(&admin).await.assert_ok();
     app.get("/admin/users/").acting_as(&admin).await.assert_ok();
 }
+
+// ── Audit wave 2: report safety, caps, and search ────────────────────
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for byte in data {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+/// Minimal stored (uncompressed) ZIP archive.
+fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    for (name, data) in entries {
+        let crc = crc32(data);
+        let offset = out.len() as u32;
+        out.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0u16.to_le_bytes()); // date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(&0x0201_4B50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0u16.to_le_bytes()); // flags
+        central.extend_from_slice(&0u16.to_le_bytes()); // stored
+        central.extend_from_slice(&0u16.to_le_bytes()); // time
+        central.extend_from_slice(&0u16.to_le_bytes()); // date
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&[0u8; 12]); // extra/comment/disk/attrs
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let central_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+/// An .xlsx whose workbook declares no sheets: it opens as a ZIP but
+/// its sheet range cannot be read.
+fn sheetless_xlsx() -> Vec<u8> {
+    zip_bytes(&[
+        (
+            "[Content_Types].xml",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/workbook.xml",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets></sheets></workbook>"#,
+        ),
+    ])
+}
+
+#[laravel::test]
+async fn unreadable_ok_list_aborts_before_any_remark(app: Application) {
+    // Audit B-H7: an OK-list .xlsx whose sheet cannot be range-read
+    // must abort with an error BEFORE the reset phase — the existing
+    // marks and counts stay exactly as they were.
+    let _http = client::fake();
+    let admin = make_user("b7-admin@telegram.local", true).await;
+    let user = make_user("b7-user@telegram.local", false).await;
+    let session = make_session().await;
+    let submission = make_submission(&session, &user, "@worker", &["alice", "bob"]).await;
+    let today = laravel::now().date();
+
+    // Mark alice OK first (the state the corrupt run must preserve).
+    app.post(format!("/admin/sessions/{}/report/", session.id))
+        .acting_as(&admin)
+        .attach(
+            "ok_file",
+            laravel::http::client::Attachment::from_data("alice\n".as_bytes().to_vec(), "ok.txt").mime("text/plain"),
+        )
+        .form([("target_date", &today.to_string())])
+        .await
+        .assert_ok();
+    let marked = Submission::find(submission.id).await.expect("q").expect("submission");
+    assert_eq!(marked.ok_count, 1);
+
+    app.post(format!("/admin/sessions/{}/report/", session.id))
+        .acting_as(&admin)
+        .attach(
+            "ok_file",
+            laravel::http::client::Attachment::from_data(sheetless_xlsx(), "ok.xlsx")
+                .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        )
+        .form([("target_date", &today.to_string())])
+        .await
+        .assert_redirect_to(&format!("/admin/sessions/{}/report/", session.id));
+
+    let after = Submission::find(submission.id).await.expect("q").expect("submission");
+    assert_eq!(after.ok_count, 1, "corrupt OK list must not reset ok_count");
+    let ok_lines = SubmissionLine::query()
+        .filter(SubmissionLine::submission_id.eq(submission.id))
+        .filter(SubmissionLine::is_ok.eq(true))
+        .count()
+        .await
+        .expect("count");
+    assert_eq!(ok_lines, 1, "corrupt OK list must not clear is_ok marks");
+}
+
+#[laravel::test]
+async fn oversized_report_upload_is_rejected_before_parsing(app: Application) {
+    // Audit S-F4: the report upload carries the same 10 MB cap as
+    // the submission path.
+    let _http = client::fake();
+    let admin = make_user("cap-admin@telegram.local", true).await;
+    let user = make_user("cap-user@telegram.local", false).await;
+    let session = make_session().await;
+    let submission = make_submission(&session, &user, "@worker", &["alice"]).await;
+    let today = laravel::now().date();
+
+    app.post(format!("/admin/sessions/{}/report/", session.id))
+        .acting_as(&admin)
+        .attach(
+            "ok_file",
+            laravel::http::client::Attachment::from_data(vec![0u8; 10 * 1024 * 1024 + 1], "ok.xlsx")
+                .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        )
+        .form([("target_date", &today.to_string())])
+        .await
+        .assert_redirect_to(&format!("/admin/sessions/{}/report/", session.id));
+
+    let after = Submission::find(submission.id).await.expect("q").expect("submission");
+    assert_eq!(after.ok_count, 0);
+}
+
+#[laravel::test]
+async fn malformed_session_json_payloads_keep_existing_children(app: Application) {
+    // Audit B-M12: malformed columns_json / tiers_json on a session
+    // update is a validation error that changes NOTHING.
+    let admin = make_user("b12s-admin@telegram.local", true).await;
+    let session = make_session().await;
+    let edit = format!("/admin/sessions/{}/edit/", session.id);
+
+    for (columns_json, tiers_json) in [
+        ("not-json", r#"[{"min_count":1,"max_count":null,"price_per_ok":"2.50"}]"#),
+        (
+            r#"[{"column_type":"username","label":"Username","column_index":0,"is_required":true,"order":0}]"#,
+            "{broken",
+        ),
+    ] {
+        app.post(&edit)
+            .acting_as(&admin)
+            .form([
+                ("title", "Report Session"),
+                ("description", ""),
+                ("open_time", "00:00"),
+                ("close_time", "23:59"),
+                ("is_active", "true"),
+                ("columns_json", columns_json),
+                ("tiers_json", tiers_json),
+            ])
+            .await
+            .assert_redirect_to(&edit);
+        assert_eq!(SessionColumn::query().count().await.expect("count"), 1, "columns wiped");
+        assert_eq!(SessionPricingTier::query().count().await.expect("count"), 1, "tiers wiped");
+    }
+}
+
+#[laravel::test]
+async fn submissions_search_finds_matches_older_than_the_cap(app: Application) {
+    // Audit P-M4: the ?q= filter applies before the 200-row cap, so a
+    // match older than 200 newer submissions is still found.
+    let admin = make_user("p4-admin@telegram.local", true).await;
+    let user = make_user("p4-user@telegram.local", false).await;
+    let session = make_session().await;
+    make_submission(&session, &user, "@oldtimer", &[]).await;
+    for i in 0..205 {
+        make_submission(&session, &user, &format!("@new{i}"), &[]).await;
+    }
+
+    app.get("/admin/submissions/?q=oldtimer")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Submissions")
+        .has_count("submissions", 1)
+        .equals("submissions.0.username", "@oldtimer");
+}
+
+#[laravel::test]
+async fn report_marks_numeric_username_from_numeric_ok_cell(app: Application) {
+    // Audit B-M8, report half: the OK list's numeric cell 12345 is
+    // read as "12345" and matches the stored numeric username.
+    let _http = client::fake();
+    let admin = make_user("b8-admin@telegram.local", true).await;
+    let user = make_user("b8-user@telegram.local", false).await;
+    let session = make_session().await;
+    let submission = make_submission(&session, &user, "@worker", &["12345", "alice"]).await;
+    let today = laravel::now().date();
+
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.write_number(0, 0, 12345.0).expect("write number");
+    let bytes = workbook.save_to_buffer().expect("xlsx bytes");
+
+    app.post(format!("/admin/sessions/{}/report/", session.id))
+        .acting_as(&admin)
+        .attach(
+            "ok_file",
+            laravel::http::client::Attachment::from_data(bytes, "ok.xlsx")
+                .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        )
+        .form([("target_date", &today.to_string())])
+        .await
+        .assert_ok();
+
+    let after = Submission::find(submission.id).await.expect("q").expect("submission");
+    assert_eq!(after.ok_count, 1);
+    let ok_lines = SubmissionLine::query()
+        .filter(SubmissionLine::submission_id.eq(submission.id))
+        .filter(SubmissionLine::is_ok.eq(true))
+        .get()
+        .await
+        .expect("lines");
+    assert_eq!(ok_lines.len(), 1);
+    assert_eq!(ok_lines[0].username, "12345");
+}

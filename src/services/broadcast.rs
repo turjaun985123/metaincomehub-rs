@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use laravel::http::client;
-use laravel::model::{create, update};
+use laravel::model::{create, row, update};
 use laravel::task;
+use laravel::time::ToSpan;
 
 use crate::models::{Broadcast, BroadcastDelivery, TelegramProfile};
 
@@ -28,6 +29,11 @@ const CONCURRENCY: usize = 25;
 const MAX_ATTEMPTS: i64 = 3;
 /// Inline 429 retries per delivery within one chunk before yielding.
 const MAX_RATE_LIMIT_WAITS: u32 = 3;
+/// Intermediate delivery state while a chunk owns the row (audit
+/// B-H5): claimed rows are invisible to other chunks, and a claim left
+/// behind by a crashed chunk is reclaimed after this many minutes.
+const DELIVERY_SENDING: &str = "sending";
+const STALE_CLAIM_MINUTES: i64 = 10;
 
 /// Shared send pacer for one chunk: hands out send-start slots at
 /// `SEND_INTERVAL` spacing and holds a global pause that any 429 extends,
@@ -207,7 +213,10 @@ pub async fn audience() -> laravel::Result<Vec<TelegramProfile>> {
 }
 
 /// Create a broadcast plus one `queued` delivery row per audience member
-/// (the audience is snapshotted at creation time).
+/// (the audience is snapshotted at creation time). The broadcast and
+/// its deliveries are written in ONE transaction with bulk inserts
+/// (audit P-H6/B-L7): a failure part-way rolls everything back instead
+/// of leaving a draft whose `total_count` overstates its delivery rows.
 pub async fn create_broadcast(
     sender_user_id: Option<i64>,
     sender_telegram_id: i64,
@@ -216,25 +225,57 @@ pub async fn create_broadcast(
     photo_file_id: Option<String>,
 ) -> laravel::Result<Broadcast> {
     let audience = audience().await?;
-    let broadcast = create!(Broadcast {
-        sender_user_id,
-        sender_telegram_id,
-        text: text.to_string(),
-        photo_file_id,
-        status: status.to_string(),
-        total_count: audience.len() as i64,
-    })
-    .await?;
-    for profile in &audience {
-        create!(BroadcastDelivery {
-            broadcast_id: broadcast.id,
-            telegram_profile_id: profile.id,
-            chat_id: profile.telegram_id,
-            status: BroadcastDelivery::STATUS_QUEUED.to_string(),
+    laravel::db::transaction(async |_tx| {
+        let broadcast = create!(Broadcast {
+            sender_user_id,
+            sender_telegram_id,
+            text: text.to_string(),
+            photo_file_id,
+            status: status.to_string(),
+            total_count: audience.len() as i64,
         })
         .await?;
-    }
-    Ok(broadcast)
+        for chunk in audience.chunks(500) {
+            BroadcastDelivery::insert(chunk.iter().map(|profile| {
+                row!(BroadcastDelivery {
+                    broadcast_id: broadcast.id,
+                    telegram_profile_id: profile.id,
+                    chat_id: profile.telegram_id,
+                    status: BroadcastDelivery::STATUS_QUEUED.to_string(),
+                })
+            }))
+            .await?;
+        }
+        Ok(broadcast)
+    })
+    .await
+}
+
+/// The sendable audience size as a COUNT query (audit P-H6): the
+/// compose page shows this number and must not load every profile.
+pub async fn audience_count() -> laravel::Result<i64> {
+    Ok(TelegramProfile::query()
+        .filter(TelegramProfile::is_banned.eq(false))
+        .filter(TelegramProfile::bot_blocked.eq(false))
+        .count()
+        .await? as i64)
+}
+
+/// Atomically claim a broadcast for sending (audit B-H5): a single
+/// conditional update moves it from a sendable state (`draft` /
+/// `awaiting_confirmation`) to `queued`. Only the caller whose update
+/// landed dispatches the job — a second send request is a no-op.
+pub async fn claim_for_sending(broadcast_id: i64) -> laravel::Result<bool> {
+    let claimed = update!(Broadcast::query()
+        .filter(Broadcast::id.eq(broadcast_id))
+        .filter(
+            Broadcast::status
+                .is_in([Broadcast::STATUS_DRAFT.to_string(), Broadcast::STATUS_AWAITING_CONFIRMATION.to_string()]),
+        ) {
+        status: Broadcast::STATUS_QUEUED.to_string(),
+    })
+    .await?;
+    Ok(claimed > 0)
 }
 
 #[derive(Debug, Default)]
@@ -307,6 +348,12 @@ async fn deliver_one(
                 pacer.pause_for(retry_after);
                 waits += 1;
                 if waits > MAX_RATE_LIMIT_WAITS {
+                    // Yield: release the claim so the re-dispatched job
+                    // (after `retry_after`) can pick the row up again.
+                    update!(delivery {
+                        status: BroadcastDelivery::STATUS_QUEUED.to_string(),
+                    })
+                    .await?;
                     return Ok(DeliveryOutcome::RateLimited(retry_after.max(1)));
                 }
             }
@@ -321,8 +368,9 @@ async fn deliver_one(
                     .await?;
                     return Ok(DeliveryOutcome::FailedFinal);
                 }
-                // Stays queued for the next chunk; attempts persist.
+                // Back to queued for the next chunk; attempts persist.
                 update!(delivery {
+                    status: BroadcastDelivery::STATUS_QUEUED.to_string(),
                     attempts: attempts,
                     error: reason
                 })
@@ -340,28 +388,73 @@ async fn deliver_one(
 /// recomputed from the delivery rows at the end of the chunk (the rows
 /// are the source of truth, so counters can never drift or race).
 pub async fn process_chunk(bot_token: &str, broadcast_id: i64, chunk_size: i64) -> laravel::Result<ChunkResult> {
+    // Crash recovery (audit B-H5): a chunk that died after claiming
+    // rows but before writing their outcomes leaves them in `sending`.
+    // Claims untouched for over `STALE_CLAIM_MINUTES` minutes are
+    // stale — return those rows to the queue before doing anything.
+    let stale_before: laravel::time::Timestamp = (laravel::now() - STALE_CLAIM_MINUTES.minutes()).into();
+    update!(BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(broadcast_id))
+        .filter(BroadcastDelivery::status.eq(DELIVERY_SENDING.to_string()))
+        .filter(BroadcastDelivery::updated_at.lt(stale_before)) {
+        status: BroadcastDelivery::STATUS_QUEUED.to_string(),
+    })
+    .await?;
+
     let mut broadcast = Broadcast::find(broadcast_id)
         .await?
         .ok_or_else(|| laravel::Error::msg("broadcast not found"))?;
     if broadcast.status == Broadcast::STATUS_QUEUED {
+        // Conditional transition: only one overlapping run flips the
+        // broadcast to `sending`; the loser re-reads the row.
         let started_at = broadcast.started_at;
-        update!(broadcast {
+        let flipped = update!(Broadcast::query()
+            .filter(Broadcast::id.eq(broadcast_id))
+            .filter(Broadcast::status.eq(Broadcast::STATUS_QUEUED.to_string())) {
             status: Broadcast::STATUS_SENDING.to_string(),
             started_at: started_at.or_else(|| Some(laravel::now().into())),
         })
         .await?;
+        if flipped > 0 {
+            broadcast.status = Broadcast::STATUS_SENDING.to_string();
+        } else if let Some(fresh) = Broadcast::find(broadcast_id).await? {
+            broadcast = fresh;
+        }
     }
     if broadcast.status != Broadcast::STATUS_SENDING {
         return Ok(ChunkResult::default());
     }
 
-    let deliveries = BroadcastDelivery::query()
+    // Claim this chunk's deliveries in ONE conditional bulk update
+    // (audit B-H5): queued rows flip to `sending` stamped with this
+    // chunk's unique claim time, so overlapping chunks flip disjoint
+    // rows and each chunk sends exactly the rows it claimed.
+    // Truncated to microseconds so the stored value equals the bind
+    // exactly on PostgreSQL (microsecond timestamptz) as well as
+    // SQLite (nanosecond text) — the load-back below matches on it.
+    let raw_stamp: laravel::time::Timestamp = laravel::now().into();
+    let nanos = raw_stamp.as_nanosecond();
+    let claim_stamp = laravel::time::Timestamp::from_nanosecond(nanos - nanos.rem_euclid(1_000)).unwrap_or(raw_stamp);
+    let claimed = update!(BroadcastDelivery::query()
         .filter(BroadcastDelivery::broadcast_id.eq(broadcast_id))
         .filter(BroadcastDelivery::status.eq(BroadcastDelivery::STATUS_QUEUED.to_string()))
         .order_by(BroadcastDelivery::id.asc())
-        .limit(chunk_size.max(0) as u64)
-        .get()
-        .await?;
+        .limit(chunk_size.max(0) as u64) {
+        status: DELIVERY_SENDING.to_string(),
+        updated_at: claim_stamp,
+    })
+    .await?;
+    let deliveries = if claimed > 0 {
+        BroadcastDelivery::query()
+            .filter(BroadcastDelivery::broadcast_id.eq(broadcast_id))
+            .filter(BroadcastDelivery::status.eq(DELIVERY_SENDING.to_string()))
+            .filter(BroadcastDelivery::updated_at.eq(claim_stamp))
+            .order_by(BroadcastDelivery::id.asc())
+            .get()
+            .await?
+    } else {
+        Vec::new()
+    };
 
     let payload = match &broadcast.photo_file_id {
         Some(file_id) => BroadcastPayload::Photo {
@@ -408,7 +501,10 @@ pub async fn process_chunk(bot_token: &str, broadcast_id: i64, chunk_size: i64) 
     let sent_count = count_by_status(BroadcastDelivery::STATUS_SENT).await? as i64;
     let blocked_count = count_by_status(BroadcastDelivery::STATUS_BLOCKED).await? as i64;
     let failed_count = count_by_status(BroadcastDelivery::STATUS_FAILED).await? as i64;
-    let remaining_count = count_by_status(BroadcastDelivery::STATUS_QUEUED).await? as i64;
+    // Rows still queued — or claimed by another live chunk — mean the
+    // broadcast is not finished yet.
+    let remaining_count = count_by_status(BroadcastDelivery::STATUS_QUEUED).await? as i64
+        + count_by_status(DELIVERY_SENDING).await? as i64;
     update!(broadcast {
         sent_count: sent_count,
         blocked_count: blocked_count,

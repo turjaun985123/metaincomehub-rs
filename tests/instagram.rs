@@ -237,3 +237,78 @@ async fn non_excel_upload_is_rejected(app: Application) {
 
     assert_eq!(Submission::query().count().await.expect("count"), 0);
 }
+
+fn xlsx_bytes_numeric_first_col(rows: &[(f64, &str)]) -> Vec<u8> {
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    for (r, (number, link)) in rows.iter().enumerate() {
+        sheet.write_number(r as u32, 0, *number).expect("write number");
+        sheet.write_string(r as u32, 1, *link).expect("write link");
+    }
+    workbook.save_to_buffer().expect("xlsx bytes")
+}
+
+#[laravel::test]
+async fn numeric_username_is_stored_without_decimal_suffix(app: Application) {
+    // Audit B-M8: a numeric username cell must be stored as "12345",
+    // exactly how the report matcher reads OK lists — "12345.0"
+    // could never be marked OK and never paid.
+    let (user, _) = make_user("ig-numeric@telegram.local").await;
+    let session = make_session(true).await;
+
+    let bytes = xlsx_bytes_numeric_first_col(&[(12345.0, "l1")]);
+    app.post(format!("/instagram-work/submit/{}/", session.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .attach(
+            "excel_file",
+            Attachment::from_data(bytes, "work.xlsx")
+                .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        )
+        .form([("id_count", "1"), ("saved_method_ids", "[]")])
+        .await
+        .assert_ok();
+
+    let lines = SubmissionLine::query().get().await.expect("lines");
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].username, "12345");
+}
+
+#[laravel::test]
+async fn workbook_over_the_row_cap_is_rejected(app: Application) {
+    // Audit S-F4/B-M16: more than 10,000 parsed rows is a form error
+    // and nothing is stored, however small the file is.
+    let (user, _) = make_user("ig-rowcap@telegram.local").await;
+    let session = make_session(true).await;
+
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    for r in 0..10_001u32 {
+        sheet.write_string(r, 0, format!("user{r}")).expect("write user");
+        sheet.write_string(r, 1, "link").expect("write link");
+    }
+    let bytes = workbook.save_to_buffer().expect("xlsx bytes");
+
+    app.post(format!("/instagram-work/submit/{}/", session.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .attach(
+            "excel_file",
+            Attachment::from_data(bytes, "work.xlsx")
+                .mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        )
+        .form([("id_count", "10001"), ("saved_method_ids", "[]")])
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Instagram/Submit")
+        .equals(
+            "errors.0",
+            "This workbook has too many rows (10001). At most 10000 rows can be submitted at once.",
+        );
+
+    assert_eq!(Submission::query().count().await.expect("count"), 0);
+    assert_eq!(SubmissionLine::query().count().await.expect("count"), 0);
+}

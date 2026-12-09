@@ -125,3 +125,56 @@ async fn search_pagination_preserves_the_query(app: Application) {
         .equals("q", "matchuser")
         .has_count("profiles", 1);
 }
+
+#[laravel::test]
+async fn search_spans_pages_and_page_counts_are_grouped(app: Application) {
+    // Audit P-H2: search + pagination run in SQL and the per-page
+    // order/submission counts come from grouped queries — page 2 of
+    // a >20-result search still returns the right slice and counts.
+    let admin = make_user("users-admin3@telegram.local", "Admin", true).await;
+    let owner = make_user("crowd@example.com", "Crowd", false).await;
+    for i in 0..25i64 {
+        make_profile(&owner, 700_000 + i, &format!("seekme{i}"), "Seek").await;
+    }
+    let coin = create!(app::models::Coin {
+        name: "CountCoin",
+        description: "",
+        is_active: true,
+        order: 1,
+    })
+    .await
+    .expect("coin");
+    for i in 0..2 {
+        create!(app::models::Order {
+            order_id: format!("MIH-CNT{i}"),
+            coin_id: coin.id,
+            telegram_username: "@crowd".to_string(),
+            user_id: Some(owner.id as i64),
+            coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            status: "pending".to_string(),
+        })
+        .await
+        .expect("order");
+    }
+
+    app.get("/admin/users/?q=seekme")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Users")
+        .equals("total", 25)
+        .equals("pages", 2)
+        .has_count("profiles", 20)
+        .equals("profiles.0.order_count", 2)
+        .equals("profiles.0.submission_count", 0);
+
+    app.get("/admin/users/?q=seekme&page=2")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Users")
+        .equals("total", 25)
+        .equals("page", 2)
+        .has_count("profiles", 5);
+}

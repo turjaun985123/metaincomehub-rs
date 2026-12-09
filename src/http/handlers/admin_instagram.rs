@@ -3,7 +3,7 @@
 //! payment-report processing, delete-except-last. Ported from
 //! `instagram_work/admin.py` (behaviour) into the bespoke panel.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 
 use calamine::Reader;
@@ -23,6 +23,11 @@ use crate::models::{
     TelegramProfile, User,
 };
 use crate::services::telegram;
+
+/// The OK-list upload cap, mirroring the submission path's
+/// `EXCEL_MAX_SIZE` (audit S-F4/B-M16): report uploads previously had
+/// no size cap at all.
+const EXCEL_MAX_SIZE: u64 = 10 * 1024 * 1024;
 
 pub fn require_admin(user: &Authenticated<User>) -> laravel::Result<()> {
     if user.is_admin {
@@ -239,7 +244,11 @@ fn parse_session_tier_inputs(raw: Option<&str>) -> Result<Vec<(i64, Option<i64>,
     let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
         return Ok(vec![]);
     };
-    let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+    // Malformed JSON is a validation error, never an empty list
+    // (audit B-M12): the save replaces children wholesale, so a
+    // silently-empty parse would delete every existing tier.
+    let tiers: Vec<serde_json::Value> =
+        serde_json::from_str(raw).map_err(|_| "Tiers payload is not valid JSON.".to_string())?;
     let mut parsed = Vec::with_capacity(tiers.len());
     for (i, tier) in tiers.iter().enumerate() {
         let n = i + 1;
@@ -266,10 +275,19 @@ fn parse_session_tier_inputs(raw: Option<&str>) -> Result<Vec<(i64, Option<i64>,
     Ok(parsed)
 }
 
+/// Parse + validate the session `columns_json` payload. Like tiers,
+/// a malformed payload is an error (audit B-M12), never an empty list.
+fn parse_column_inputs(raw: Option<&str>) -> Result<Vec<serde_json::Value>, String> {
+    let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Ok(vec![]);
+    };
+    serde_json::from_str(raw).map_err(|_| "Columns payload is not valid JSON.".to_string())
+}
+
 async fn save_session_children(
     session_id: i64,
     tiers: &[(i64, Option<i64>, laravel::numeric::Decimal)],
-    input: &SessionFormInput,
+    columns: &[serde_json::Value],
 ) -> laravel::Result<()> {
     for column in SessionColumn::query()
         .filter(SessionColumn::session_id.eq(session_id))
@@ -285,19 +303,16 @@ async fn save_session_children(
     {
         tier.delete().await?;
     }
-    if let Some(raw) = input.columns_json.as_deref().filter(|s| !s.trim().is_empty()) {
-        let columns: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
-        for column in columns {
-            create!(SessionColumn {
-                session_id,
-                column_type: column["column_type"].as_str().unwrap_or("text").to_string(),
-                label: column["label"].as_str().unwrap_or_default().to_string(),
-                column_index: column["column_index"].as_i64().unwrap_or(0),
-                is_required: column["is_required"].as_bool().unwrap_or(false),
-                order: column["order"].as_i64().unwrap_or(0),
-            })
-            .await?;
-        }
+    for column in columns {
+        create!(SessionColumn {
+            session_id,
+            column_type: column["column_type"].as_str().unwrap_or("text").to_string(),
+            label: column["label"].as_str().unwrap_or_default().to_string(),
+            column_index: column["column_index"].as_i64().unwrap_or(0),
+            is_required: column["is_required"].as_bool().unwrap_or(false),
+            order: column["order"].as_i64().unwrap_or(0),
+        })
+        .await?;
     }
     for (min_count, max_count, price_per_ok) in tiers {
         create!(SessionPricingTier {
@@ -326,6 +341,13 @@ pub async fn session_store(user: Authenticated<User>, request: Request) -> larav
             return Ok(Redirect::to("/admin/sessions/new/").into_response());
         }
     };
+    let columns = match parse_column_inputs(input.columns_json.as_deref()) {
+        Ok(columns) => columns,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to("/admin/sessions/new/").into_response());
+        }
+    };
     let session = create!(SubmissionSession {
         title,
         description: input.description.clone().unwrap_or_default(),
@@ -334,7 +356,7 @@ pub async fn session_store(user: Authenticated<User>, request: Request) -> larav
         is_active: input.is_active.as_deref() == Some("true"),
     })
     .await?;
-    save_session_children(session.id, &tiers, &input).await?;
+    save_session_children(session.id, &tiers, &columns).await?;
     inertia::flash("status", "Session created.")?;
     Ok(Redirect::to("/admin/sessions/").into_response())
 }
@@ -359,6 +381,13 @@ pub async fn session_update(
             return Ok(Redirect::to(format!("/admin/sessions/{id}/edit/")).into_response());
         }
     };
+    let columns = match parse_column_inputs(input.columns_json.as_deref()) {
+        Ok(columns) => columns,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to(format!("/admin/sessions/{id}/edit/")).into_response());
+        }
+    };
     let (open_fallback, close_fallback) = (session.open_time, session.close_time);
     update!(session {
         title,
@@ -368,7 +397,7 @@ pub async fn session_update(
         is_active: input.is_active.as_deref() == Some("true"),
     })
     .await?;
-    save_session_children(id, &tiers, &input).await?;
+    save_session_children(id, &tiers, &columns).await?;
     inertia::flash("status", "Session updated.")?;
     Ok(Redirect::to("/admin/sessions/").into_response())
 }
@@ -376,20 +405,7 @@ pub async fn session_update(
 pub async fn session_delete(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     require_admin(&user)?;
     let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    save_session_children(
-        id,
-        &[],
-        &SessionFormInput {
-            title: None,
-            description: None,
-            open_time: None,
-            close_time: None,
-            is_active: None,
-            columns_json: None,
-            tiers_json: None,
-        },
-    )
-    .await?;
+    save_session_children(id, &[], &[]).await?;
     session.delete().await?;
     inertia::flash("status", "Session deleted.")?;
     Ok(Redirect::to("/admin/sessions/").into_response())
@@ -424,11 +440,13 @@ pub async fn submissions_index(
     if let Some(session_id) = query.session_id {
         builder = builder.filter(Submission::session_id.eq(session_id));
     }
-    let mut all = builder.order_by(Submission::id.desc()).limit(200).get().await?;
+    // The username filter runs in SQL BEFORE the 200-row cap (audit
+    // P-M4): filtering the capped page in memory silently missed
+    // matches older than the newest 200 submissions.
     if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let needle = q.to_lowercase();
-        all.retain(|s| s.telegram_username.to_lowercase().contains(&needle));
+        builder = builder.filter(Submission::telegram_username.contains(q));
     }
+    let all = builder.order_by(Submission::id.desc()).limit(200).get().await?;
     let sessions = SubmissionSession::query().get().await?;
     let mut views = Vec::with_capacity(all.len());
     for submission in &all {
@@ -560,7 +578,13 @@ pub async fn download_page(
         return Ok(pick_date_page(&session, "download").await.into_response());
     }
     let target = parse_date(query.date.as_deref(), today_target(&session));
-    let bytes = build_download_workbook(&session, &target).await?;
+    let bytes = match build_download_workbook(&session, &target).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            inertia::flash("error", "Could not build the workbook.")?;
+            return Ok(Redirect::to(format!("/admin/sessions/{id}/download/")).into_response());
+        }
+    };
     let Some(bytes) = bytes else {
         inertia::flash("error", "No columns defined for this session.")?;
         return Ok(Redirect::to(format!("/admin/sessions/{id}/download/")).into_response());
@@ -600,14 +624,17 @@ async fn build_download_workbook(session: &SubmissionSession, target: &Date) -> 
         .set_align(rust_xlsxwriter::FormatAlign::Center);
     let dup_format = rust_xlsxwriter::Format::new().set_background_color("FFD7D7");
 
+    // Workbook write failures propagate as errors (audit B-M15) —
+    // the handler flashes an error instead of the request panicking.
+    let xlsx_err = |e: rust_xlsxwriter::XlsxError| laravel::Error::msg(e.to_string());
     let mut workbook = rust_xlsxwriter::Workbook::new();
     let sheet = workbook.add_worksheet();
-    sheet.set_name("Submissions").expect("sheet name");
+    sheet.set_name("Submissions").map_err(xlsx_err)?;
     let mut widths: Vec<usize> = columns.iter().map(|c| c.label.len()).collect();
     for (ci, column) in columns.iter().enumerate() {
         sheet
             .write_string_with_format(0, ci as u16, column.label.clone(), &header_format)
-            .expect("header write");
+            .map_err(xlsx_err)?;
     }
 
     let mut seen: HashSet<String> = HashSet::new();
@@ -633,9 +660,9 @@ async fn build_download_workbook(session: &SubmissionSession, target: &Date) -> 
                 if dup {
                     sheet
                         .write_string_with_format(row_num, ci as u16, value, &dup_format)
-                        .expect("row write");
+                        .map_err(xlsx_err)?;
                 } else {
-                    sheet.write_string(row_num, ci as u16, value).expect("row write");
+                    sheet.write_string(row_num, ci as u16, value).map_err(xlsx_err)?;
                 }
             }
             row_num += 1;
@@ -644,9 +671,9 @@ async fn build_download_workbook(session: &SubmissionSession, target: &Date) -> 
     for (ci, width) in widths.iter().enumerate() {
         sheet
             .set_column_width(ci as u16, (*width + 4).min(40) as f64)
-            .expect("width");
+            .map_err(xlsx_err)?;
     }
-    Ok(Some(workbook.save_to_buffer().unwrap_or_default()))
+    Ok(Some(workbook.save_to_buffer().map_err(xlsx_err)?))
 }
 
 pub async fn report_page(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
@@ -679,6 +706,10 @@ pub async fn report_process(
         inertia::flash("error", "Please upload a file.")?;
         return Ok(Redirect::to(back).into_response());
     };
+    if file.size() > EXCEL_MAX_SIZE {
+        inertia::flash("error", "File size must be under 10MB.")?;
+        return Ok(Redirect::to(back).into_response());
+    }
     let target = parse_date(input.target_date.as_deref(), today_target(&session));
     let file_name = file.client_name().to_lowercase();
     let bytes = file.bytes().await?;
@@ -698,18 +729,23 @@ pub async fn report_process(
             return Ok(Redirect::to(back).into_response());
         };
         let sheet_name = workbook.sheet_names().first().cloned().unwrap_or_default();
-        if let Ok(range) = workbook.worksheet_range(&sheet_name) {
-            for row in range.rows() {
-                for cell in row {
-                    let value = match cell {
-                        calamine::Data::String(s) => s.trim().to_string(),
-                        calamine::Data::Int(i) => i.to_string(),
-                        calamine::Data::Float(f) => f.to_string(),
-                        _ => String::new(),
-                    };
-                    if !value.is_empty() {
-                        ok_usernames.insert(value.to_lowercase());
-                    }
+        // An unreadable sheet ABORTS the run (audit B-H7): falling
+        // through with an empty OK set would reset every mark and
+        // still report success. Mirror the submission path's error.
+        let Ok(range) = workbook.worksheet_range(&sheet_name) else {
+            inertia::flash("error", "Could not read the Excel file.")?;
+            return Ok(Redirect::to(back).into_response());
+        };
+        for row in range.rows() {
+            for cell in row {
+                let value = match cell {
+                    calamine::Data::String(s) => s.trim().to_string(),
+                    calamine::Data::Int(i) => i.to_string(),
+                    calamine::Data::Float(f) => f.to_string(),
+                    _ => String::new(),
+                };
+                if !value.is_empty() {
+                    ok_usernames.insert(value.to_lowercase());
                 }
             }
         }
@@ -718,29 +754,41 @@ pub async fn report_process(
         return Ok(Redirect::to(back).into_response());
     }
 
-    // Reset, then re-mark (re-processing is idempotent, like the source).
+    // Reset, then re-mark (re-processing is idempotent, like the
+    // source) — set-based (audit P-H3): the date's rows are loaded
+    // ONCE, the reset is one UPDATE, the re-mark is one UPDATE over
+    // the matched row ids, and each submission's ok_count is
+    // recomputed from the grouped in-memory counts below (the
+    // aggregation loop writes every submission's count, zero
+    // included, so the end state matches the old per-row flow).
     let submissions = Submission::query()
         .filter(Submission::session_id.eq(session.id))
         .filter(Submission::target_date.eq(target))
         .order_by(Submission::id.asc())
         .get()
         .await?;
-    for submission in &submissions {
-        for mut line in SubmissionLine::query()
-            .filter(SubmissionLine::submission_id.eq(submission.id))
-            .get()
-            .await?
-        {
-            if line.is_ok {
-                update!(line { is_ok: false }).await?;
-            }
-        }
-        if submission.ok_count != 0
-            && let Some(mut fresh) = Submission::find(submission.id).await?
-        {
-            update!(fresh { ok_count: 0 }).await?;
-        }
+    let submission_ids: Vec<i64> = submissions.iter().map(|s| s.id).collect();
+    let all_lines = SubmissionLine::query()
+        .filter(SubmissionLine::submission_id.is_in(submission_ids.clone()))
+        .get()
+        .await?;
+    let mut lines_by_submission: HashMap<i64, Vec<&SubmissionLine>> = HashMap::new();
+    for line in &all_lines {
+        lines_by_submission.entry(line.submission_id).or_default().push(line);
     }
+    update!(SubmissionLine::query().filter(SubmissionLine::submission_id.is_in(submission_ids.clone())) {
+        is_ok: false,
+    })
+    .await?;
+    let ok_line_ids: Vec<i64> = all_lines
+        .iter()
+        .filter(|line| ok_usernames.contains(&line.username.trim().to_lowercase()))
+        .map(|line| line.id)
+        .collect();
+    update!(SubmissionLine::query().filter(SubmissionLine::id.is_in(ok_line_ids)) {
+        is_ok: true,
+    })
+    .await?;
 
     // Aggregate per telegram_username: payments (number -> method names,
     // first-seen order) and OK counts; remember chat ids for reports.
@@ -796,17 +844,15 @@ pub async fn report_process(
                 entry.payments.push(pair);
             }
         }
-        let mut sub_ok: i64 = 0;
-        for mut line in SubmissionLine::query()
-            .filter(SubmissionLine::submission_id.eq(submission.id))
-            .get()
-            .await?
-        {
-            if ok_usernames.contains(&line.username.trim().to_lowercase()) {
-                update!(line { is_ok: true }).await?;
-                sub_ok += 1;
-            }
-        }
+        let sub_ok: i64 = lines_by_submission
+            .get(&submission.id)
+            .map(|lines| {
+                lines
+                    .iter()
+                    .filter(|line| ok_usernames.contains(&line.username.trim().to_lowercase()))
+                    .count() as i64
+            })
+            .unwrap_or(0);
         entry.ok_count += sub_ok;
         if let Some(mut fresh) = Submission::find(submission.id).await? {
             update!(fresh { ok_count: sub_ok }).await?;
@@ -864,7 +910,13 @@ pub async fn report_process(
             total,
         });
     }
-    let report_bytes = payment_report_workbook(&method_names, &report_rows);
+    let report_bytes = match payment_report_workbook(&method_names, &report_rows) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            inertia::flash("error", "Could not build the payment report.")?;
+            return Ok(Redirect::to(back).into_response());
+        }
+    };
 
     // Telegram payment reports to earners.
     let bot_token = telegram_config.bot_token().to_string();
@@ -948,7 +1000,10 @@ fn py_float_str(value: f64) -> String {
 /// fill lands on Excel rows 2, 4, 6, … (every even row, header
 /// excluded) exactly as the source's `row_num % 2 == 0` does. Column
 /// widths are the longest cell + 4, capped at 35.
-fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -> Vec<u8> {
+fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -> laravel::Result<Vec<u8>> {
+    // Write failures propagate (audit B-M15): the handler flashes an
+    // error instead of panicking or serving a zero-byte 200 file.
+    let xlsx_err = |e: rust_xlsxwriter::XlsxError| laravel::Error::msg(e.to_string());
     let header_format = rust_xlsxwriter::Format::new()
         .set_bold()
         .set_font_color("000000")
@@ -957,7 +1012,7 @@ fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -
     let zebra = rust_xlsxwriter::Format::new().set_background_color("FFFFFF");
     let mut workbook = rust_xlsxwriter::Workbook::new();
     let sheet = workbook.add_worksheet();
-    sheet.set_name("Payment Report").expect("sheet name");
+    sheet.set_name("Payment Report").map_err(xlsx_err)?;
     let mut headers = vec!["Telegram Username".to_string()];
     headers.extend(method_names.iter().cloned());
     headers.extend([
@@ -968,7 +1023,7 @@ fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -
     for (ci, header) in headers.iter().enumerate() {
         sheet
             .write_string_with_format(0, ci as u16, header.clone(), &header_format)
-            .expect("header");
+            .map_err(xlsx_err)?;
     }
     let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
     for (index, row) in rows.iter().enumerate() {
@@ -982,9 +1037,9 @@ fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -
             if filled {
                 sheet
                     .write_string_with_format(sheet_row, ci as u16, value.clone(), &zebra)
-                    .expect("row");
+                    .map_err(xlsx_err)?;
             } else {
-                sheet.write_string(sheet_row, ci as u16, value.clone()).expect("row");
+                sheet.write_string(sheet_row, ci as u16, value.clone()).map_err(xlsx_err)?;
             }
         }
         let numbers = [
@@ -1004,18 +1059,18 @@ fn payment_report_workbook(method_names: &[String], rows: &[PaymentReportRow]) -
             if filled {
                 sheet
                     .write_number_with_format(sheet_row, ci as u16, *value, &zebra)
-                    .expect("row");
+                    .map_err(xlsx_err)?;
             } else {
-                sheet.write_number(sheet_row, ci as u16, *value).expect("row");
+                sheet.write_number(sheet_row, ci as u16, *value).map_err(xlsx_err)?;
             }
         }
     }
     for (ci, width) in widths.iter().enumerate() {
         sheet
             .set_column_width(ci as u16, (*width + 4).min(35) as f64)
-            .expect("width");
+            .map_err(xlsx_err)?;
     }
-    workbook.save_to_buffer().unwrap_or_default()
+    workbook.save_to_buffer().map_err(xlsx_err)
 }
 
 #[cfg(test)]
@@ -1033,7 +1088,7 @@ mod tests {
             rate: "2.50".parse().expect("decimal"),
             total: "5.00".parse().expect("decimal"),
         }];
-        let bytes = payment_report_workbook(&["bKash".to_string()], &rows);
+        let bytes = payment_report_workbook(&["bKash".to_string()], &rows).expect("workbook builds");
         let mut workbook = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).expect("workbook");
         let range = workbook.worksheet_range("Payment Report").expect("sheet");
         let rows: Vec<_> = range.rows().collect();

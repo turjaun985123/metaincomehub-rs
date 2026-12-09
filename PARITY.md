@@ -1015,3 +1015,80 @@ Coins / Telegram / bot / auth fixes from the 2026-12-09 audit
   formatting); existing format strings unchanged.
 - **P-M1 (trivial half)** — the order screenshot proxy sends
   `Cache-Control: private, max-age=3600`.
+
+## Audit fixes wave 2 (2026-12-10)
+
+Admin / Instagram / broadcast / performance fixes from the
+2026-12-09 audit (`AUDIT-2026-12-09.md`). Behaviour changes:
+
+- **Migrations 000015/000016** — indexes on `orders(user_id)`,
+  `submissions(user_id)`, `telegram_profiles(user_id)`,
+  `submissions(session_id, target_date)` and
+  `submission_rows(submission_id)`; `orders.screenshot_hash` is now
+  UNIQUE (the DB backstop for the global screenshot dedup the order
+  flow already assumed; NULL hashes stay exempt on both drivers).
+  `order_payments.amount` widened to decimal(18,6) (B-M7), mirroring
+  000010 — per-payment amounts now keep 6dp like order totals.
+- **B-H2 (admin half)** — admin quick-action and bulk order actions
+  transition only PENDING orders, via a conditional update: a stale
+  action on a decided order changes nothing, sends no buyer DM, and
+  reports itself as not-transitioned; the bulk count is the number
+  actually transitioned.
+- **B-H5** — broadcast delivery claiming: the admin send endpoint
+  claims the broadcast with ONE conditional update
+  (`services::broadcast::claim_for_sending`) and only the winner
+  dispatches the job; `process_chunk` claims its chunk's deliveries
+  in one conditional bulk update (queued → sending, stamped with the
+  chunk's microsecond claim time) and sends exactly the rows it
+  claimed; non-final outcomes release the claim back to queued, and
+  claims untouched for over 10 minutes are reclaimed at chunk start
+  (crash recovery). Pacer (34 ms), 25-way concurrency, 250-row
+  chunks, 429 handling and counter recomputation are unchanged. The
+  bot callback confirm path still uses its check-then-update flow
+  (sibling file; it can adopt `claim_for_sending` the same way).
+- **P-H6/B-L7** — broadcast creation inserts deliveries in bulk
+  chunks of 500 inside ONE transaction (a mid-creation failure rolls
+  back instead of leaving an overstated draft), and the compose
+  page's audience size is a COUNT query.
+- **B-H7** — an OK-list .xlsx whose sheet cannot be range-read now
+  aborts the report run with an error flash BEFORE any reset/re-mark;
+  previously it silently wiped the day's OK marks behind a
+  successful-looking report.
+- **P-H3** — report processing is set-based: the session-date's rows
+  load once, the is_ok reset and re-mark are one UPDATE each, and
+  ok_count is recomputed per submission from the grouped counts.
+  DM sends, flash text and the workbook output are unchanged.
+- **S-F4/B-M16** — submission workbooks over 10,000 parsed rows are
+  rejected with a form error (nothing stored); the report upload
+  gained the same 10 MB size cap as the submission path.
+- **P-H5/B-H4b** — submission dedup fetches the session-date's
+  existing usernames with ONE subquery-shaped load, and the dedup
+  check plus submission/payment/line creation run in ONE
+  transaction, so concurrent submits cannot both pass the check.
+- **P-H1** — the admin Orders list filters, counts and paginates in
+  SQL (per-status COUNTs, LIMIT/OFFSET); text search uses the query
+  builder's case-insensitive `contains` (LIKE/ILIKE), preserving the
+  previous lowercase-substring semantics without raw SQL; the page
+  slice's coins/profiles are batch-loaded (2 queries, no per-row
+  lookups). Props shape unchanged.
+- **P-H2** — the admin Users list searches and paginates in SQL
+  (name/email matches resolved via a user-id pluck; a digits-only
+  query also matches telegram_id as text, preserving the old
+  substring-on-decimal behaviour); per-page order/submission counts
+  come from ONE grouped query per table over the page's user ids.
+- **P-M2/P-M3** — the dashboard's broadcasts_sent is a SQL SUM;
+  the broadcast detail page loads only its deliveries' profiles.
+- **P-M4** — the submissions list applies `?q=` in SQL before the
+  200-row cap (older matches are no longer silently missed).
+- **B-M8** — numeric Excel cells that are integral now format
+  without the `.0` suffix when a submission is stored ("12345",
+  matching the report matcher's formatting), so numeric usernames
+  dedup and match OK lists identically.
+- **B-M12** — malformed `tiers_json` / `receivers_json` (coin save)
+  and `tiers_json` / `columns_json` (session save) are validation
+  errors that change nothing, instead of parsing to an empty list
+  that deleted all existing children on save.
+- **B-M15** — the download and payment-report workbook builders
+  propagate write errors; the handlers flash an error instead of
+  panicking, and a failed save no longer serves a zero-byte 200
+  download.
