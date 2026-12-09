@@ -565,6 +565,33 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   server now closes idle connections after 75 s (`SERVER_IDLE_TIMEOUT`
   can raise it if a proxy ever needs longer).
 
+## Hosting decision: SQLite for local development (user ruling 2026-12-09)
+
+Hosting decision only — **not** an app-behaviour change. Local
+development hosting on this VM runs on **SQLite** (user ruling
+2026-12-09 20:49 +06: "local development we will use sqlite; in the
+end we will use, after full completion, postgres and verify
+everything"). Rationale: VM replacements wipe everything outside
+`~/workspace`, including the PostgreSQL install and its data; the
+SQLite database file lives at `~/workspace/mih-host/data/mih.db` and
+survives.
+
+- The binary compiles both drivers (`database-postgres` +
+  `database-sqlite` features, the combination shown in the framework's
+  own `docs/database.md`); the driver is chosen by the `DATABASE_URL`
+  scheme at runtime (`DB_CONNECTION=sqlite` +
+  `sqlite://…` locally).
+- CI gained a `Rust (SQLite)` job (full test suite against SQLite)
+  and an `Artifact SQLite` job (`metaincomehub-rs-sqlite-<sha>`
+  tarball) alongside the unchanged PostgreSQL jobs.
+- All migrations and queries were already driver-agnostic (framework
+  schema builder + typed queries; no raw SQL anywhere in `src/` or
+  `database/`), so no migration behaviour changed on either driver.
+- **PostgreSQL remains the final production target.** At full
+  completion the app will be deployed on PostgreSQL and everything
+  re-verified there; until then the PG path stays fully supported and
+  CI-green.
+
 ## Parity status
 - (a) Closable: **EMPTY — all items above are checked.** Full parity reached
   in CI run **48139279800** (2026-12-08, commit `252ba7c`): Rust job green

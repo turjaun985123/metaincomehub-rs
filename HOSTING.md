@@ -2,6 +2,25 @@
 
 **Build/test: CI only. Host: the downloaded CI artifact. Never host a locally-built binary.**
 
+## Local hosting on this VM: SQLite (user ruling 2026-12-09)
+
+Local development hosting runs the **SQLite** artifact
+(`metaincomehub-rs-sqlite-<sha>`, built by the CI `artifact-sqlite` job)
+so the database is a single file under `~/workspace/mih-host/data/` and
+survives VM replacements — PostgreSQL installed outside the workspace
+did not. Local `.env`:
+
+```ini
+DB_CONNECTION=sqlite
+DATABASE_URL=sqlite:///home/hatch/workspace/mih-host/data/mih.db?mode=rwc&journal_mode=wal&busy_timeout=5000
+```
+
+The binary compiles both database drivers; the framework selects the
+driver from the `DATABASE_URL` scheme at runtime. **PostgreSQL remains
+the production target:** at full completion the app will be deployed on
+PostgreSQL (the `metaincomehub-rs-<sha>` artifact) and everything
+re-verified there. The PG CI job and artifact are unchanged.
+
 ## Download the exact CI-built artifact
 ```sh
 gh run download <RUN_ID> -R turjaun985123/metaincomehub-rs -n metaincomehub-rs-<FULL_SHA> -D /tmp/mih-artifact

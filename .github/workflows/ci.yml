@@ -55,6 +55,32 @@ jobs:
             - name: Test
               run: cargo test
 
+    rust-sqlite:
+        name: Rust (SQLite)
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            # Override .cargo/config.toml's shared local build-dir for rust-cache...
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            # The full suite against SQLite (local-dev driver; user ruling
+            # 2026-12-09). PostgreSQL stays the production target and is
+            # covered by the Rust job above.
+            DB_CONNECTION: sqlite
+            DATABASE_URL: "<redacted>"
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+                  key: sqlite
+
+            - name: Test (SQLite)
+              run: cargo test
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
@@ -127,3 +153,55 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
               run: gh release upload "${GITHUB_REF_NAME}" metaincomehub-rs-*.tar.gz metaincomehub-rs-*.tar.gz.sha256 --clobber || gh release create "${GITHUB_REF_NAME}" metaincomehub-rs-*.tar.gz metaincomehub-rs-*.tar.gz.sha256 --generate-notes
+
+    artifact-sqlite:
+        name: Artifact SQLite (release binary + assets)
+        needs: [rust, rust-sqlite, frontend]
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+                  key: sqlite
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+            - name: Build frontend assets
+              run: |
+                  npm ci
+                  npm run build
+            # The binary compiles both database drivers (the framework
+            # selects by DATABASE_URL scheme at runtime); this package is
+            # the SQLite local-hosting build — its bundled .env.example
+            # defaults to SQLite. PostgreSQL remains the final target.
+            - name: Build release binary (CI only — never build locally for hosting)
+              run: cargo build --release
+            - name: Package artifact metaincomehub-rs-sqlite-<sha>
+              run: |
+                  PKG="dist/metaincomehub-rs-sqlite-${GITHUB_SHA::7}"
+                  mkdir -p "$PKG/public" "$PKG/resources"
+                  cp target/release/metaincomehub-rs "$PKG/"
+                  cp -r resources/views "$PKG/resources/views"
+                  cp -r public/build "$PKG/public/build" 2>/dev/null || true
+                  cp public/favicon.ico "$PKG/public/" 2>/dev/null || true
+                  cp .env.example "$PKG/"
+                  sed -i 's|^DB_CONNECTION=.*|DB_CONNECTION=sqlite|' "$PKG/.env.example"
+                  sed -i 's|^DATABASE_URL=.*|DATABASE_URL=<redacted>"$PKG/.env.example"
+                  cp HOSTING.md "$PKG/"
+                  tar -czf "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz" -C dist "metaincomehub-rs-sqlite-${GITHUB_SHA::7}"
+                  sha256sum "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz" > "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz.sha256"
+            - name: Upload artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: metaincomehub-rs-sqlite-${{ github.sha }}
+                  path: |
+                      metaincomehub-rs-sqlite-*.tar.gz
+                      metaincomehub-rs-sqlite-*.tar.gz.sha256
+                  if-no-files-found: error
