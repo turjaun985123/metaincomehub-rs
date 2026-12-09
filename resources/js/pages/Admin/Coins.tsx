@@ -67,98 +67,105 @@ export default function AdminCoins({ coins }: Props) {
                     {coins.map((coin) => {
                         const senderTokenRequired = tokenOn[coin.id] ?? coin.require_sender_token;
                         return (
-                        <div key={coin.id} className="adm-card flex items-center gap-4">
-                            {coin.image_url ? (
-                                <img
-                                    src={coin.image_url}
-                                    alt={coin.name}
-                                    className="h-14 w-14 shrink-0 rounded-xl object-cover"
-                                    style={{ border: '1px solid var(--accent)' }}
-                                />
-                            ) : (
-                                <div
-                                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl text-2xl"
-                                    style={{
-                                        background: 'var(--accent-dim)',
-                                        border: '1px solid var(--accent)',
-                                        color: 'var(--accent)',
+                            <div key={coin.id} className="adm-card flex items-center gap-4">
+                                {coin.image_url ? (
+                                    <img
+                                        src={coin.image_url}
+                                        alt={coin.name}
+                                        className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                                        style={{ border: '1px solid var(--accent)' }}
+                                    />
+                                ) : (
+                                    <div
+                                        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl text-2xl"
+                                        style={{
+                                            background: 'var(--accent-dim)',
+                                            border: '1px solid var(--accent)',
+                                            color: 'var(--accent)',
+                                        }}
+                                    >
+                                        <i className="fas fa-coins" />
+                                    </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                    <div className="font-display font-bold">{coin.name}</div>
+                                    <div className="text-xs" style={{ color: 'var(--muted)' }}>
+                                        {coin.is_active ? 'Active' : 'Inactive'} ·{' '}
+                                        {coin.image_url ? 'Custom photo set' : 'Default icon'}
+                                        {senderTokenRequired && ' · Sender token required'}
+                                    </div>
+                                </div>
+                                <input
+                                    ref={(el) => {
+                                        inputs.current[coin.id] = el;
                                     }}
-                                >
-                                    <i className="fas fa-coins" />
-                                </div>
-                            )}
-                            <div className="min-w-0 flex-1">
-                                <div className="font-display font-bold">{coin.name}</div>
-                                <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                                    {coin.is_active ? 'Active' : 'Inactive'} ·{' '}
-                                    {coin.image_url ? 'Custom photo set' : 'Default icon'}
-                                    {senderTokenRequired && ' · Sender token required'}
-                                </div>
-                            </div>
-                            <input
-                                ref={(el) => {
-                                    inputs.current[coin.id] = el;
-                                }}
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => upload(coin.id, e.target.files?.[0] ?? null)}
-                            />
-                            <button
-                                type="button"
-                                disabled={busy === coin.id}
-                                onClick={() => inputs.current[coin.id]?.click()}
-                                className="adm-btn adm-btn-accent"
-                            >
-                                {coin.image_url ? 'Replace' : 'Upload'}
-                            </button>
-                            <Link href={`/admin/coins/${coin.id}/edit/`} className="adm-btn">
-                                Edit
-                            </Link>
-                            <button
-                                type="button"
-                                title="Toggle sender token requirement"
-                                onClick={async () => {
-                                    const response = await fetch(`/admin/coins/${coin.id}/toggle-sender-token/`, {
-                                        method: 'POST',
-                                        credentials: 'same-origin',
-                                        headers: { 'X-XSRF-TOKEN': xsrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
-                                    });
-                                    const result = (await response.json()) as { ok?: boolean; value?: boolean };
-                                    if (result.ok && typeof result.value === 'boolean') {
-                                        setTokenOn((prev) => ({ ...prev, [coin.id]: result.value as boolean }));
-                                    }
-                                }}
-                                className="adm-btn"
-                                style={
-                                    senderTokenRequired
-                                        ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: '#0a0e17' }
-                                        : { color: 'var(--muted)' }
-                                }
-                            >
-                                Token: {senderTokenRequired ? 'ON' : 'OFF'}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (window.confirm(`Delete coin "${coin.name}" and its orders?`)) {
-                                        router.post(`/admin/coins/${coin.id}/delete/`);
-                                    }
-                                }}
-                                className="adm-btn adm-btn-danger"
-                            >
-                                <i className="fas fa-trash" />
-                            </button>
-                            {coin.image_url && (
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => upload(coin.id, e.target.files?.[0] ?? null)}
+                                />
                                 <button
                                     type="button"
-                                    onClick={() => router.post(`/admin/coins/${coin.id}/image/remove/`)}
+                                    disabled={busy === coin.id}
+                                    onClick={() => inputs.current[coin.id]?.click()}
+                                    className="adm-btn adm-btn-accent"
+                                >
+                                    {coin.image_url ? 'Replace' : 'Upload'}
+                                </button>
+                                <Link href={`/admin/coins/${coin.id}/edit/`} className="adm-btn">
+                                    Edit
+                                </Link>
+                                <button
+                                    type="button"
+                                    title="Toggle sender token requirement"
+                                    onClick={async () => {
+                                        const response = await fetch(`/admin/coins/${coin.id}/toggle-sender-token/`, {
+                                            method: 'POST',
+                                            credentials: 'same-origin',
+                                            headers: {
+                                                'X-XSRF-TOKEN': xsrfToken(),
+                                                'X-Requested-With': 'XMLHttpRequest',
+                                            },
+                                        });
+                                        const result = (await response.json()) as { ok?: boolean; value?: boolean };
+                                        if (result.ok && typeof result.value === 'boolean') {
+                                            setTokenOn((prev) => ({ ...prev, [coin.id]: result.value as boolean }));
+                                        }
+                                    }}
+                                    className="adm-btn"
+                                    style={
+                                        senderTokenRequired
+                                            ? {
+                                                  background: 'var(--accent)',
+                                                  borderColor: 'var(--accent)',
+                                                  color: '#0a0e17',
+                                              }
+                                            : { color: 'var(--muted)' }
+                                    }
+                                >
+                                    Token: {senderTokenRequired ? 'ON' : 'OFF'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (window.confirm(`Delete coin "${coin.name}" and its orders?`)) {
+                                            router.post(`/admin/coins/${coin.id}/delete/`);
+                                        }
+                                    }}
                                     className="adm-btn adm-btn-danger"
                                 >
-                                    Remove
+                                    <i className="fas fa-trash" />
                                 </button>
-                            )}
-                        </div>
+                                {coin.image_url && (
+                                    <button
+                                        type="button"
+                                        onClick={() => router.post(`/admin/coins/${coin.id}/image/remove/`)}
+                                        className="adm-btn adm-btn-danger"
+                                    >
+                                        Remove
+                                    </button>
+                                )}
+                            </div>
                         );
                     })}
                     {coins.length === 0 && <p className="adm-muted">No coins yet.</p>}
