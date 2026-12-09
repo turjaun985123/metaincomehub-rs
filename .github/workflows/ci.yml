@@ -67,7 +67,7 @@ jobs:
             # 2026-12-09). PostgreSQL stays the production target and is
             # covered by the Rust job above.
             DB_CONNECTION: sqlite
-            DATABASE_URL: "<redacted>"
+            DATABASE_URL: "sqlite://mih-test.sqlite?mode=rwc&journal_mode=wal&busy_timeout=10000"
         steps:
             - uses: actions/checkout@v7
 
@@ -193,7 +193,7 @@ jobs:
                   cp public/favicon.ico "$PKG/public/" 2>/dev/null || true
                   cp .env.example "$PKG/"
                   sed -i 's|^DB_CONNECTION=.*|DB_CONNECTION=sqlite|' "$PKG/.env.example"
-                  sed -i 's|^DATABASE_URL=.*|DATABASE_URL=<redacted>"$PKG/.env.example"
+                  sed -i 's|^DATABASE_URL=.*|DATABASE_URL=sqlite://storage/database.sqlite?mode=rwc|' "$PKG/.env.example"
                   cp HOSTING.md "$PKG/"
                   tar -czf "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz" -C dist "metaincomehub-rs-sqlite-${GITHUB_SHA::7}"
                   sha256sum "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz" > "metaincomehub-rs-sqlite-${GITHUB_SHA::7}.tar.gz.sha256"
