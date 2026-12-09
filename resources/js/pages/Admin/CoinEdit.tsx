@@ -4,8 +4,10 @@ import { useState } from 'react';
 import AdminLayout from '../../components/AdminLayout';
 
 interface Tier {
-    min_amount: number;
-    max_amount: number;
+    /** Bounds are entered in K as decimal strings (up to 6dp) so no
+     * precision is lost passing through a JS number. */
+    min_k: string;
+    max_k: string;
     price_per_k: string;
 }
 
@@ -125,7 +127,7 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                             <button
                                 type="button"
                                 onClick={() =>
-                                    set('tiers', [...form.tiers, { min_amount: 0, max_amount: 0, price_per_k: '0' }])
+                                    set('tiers', [...form.tiers, { min_k: '1', max_k: '', price_per_k: '' }])
                                 }
                                 className="adm-btn"
                                 style={{
@@ -138,40 +140,41 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                                 + Add tier
                             </button>
                         </div>
+                        <p className="mb-2 text-xs" style={{ color: 'var(--muted)' }}>
+                            Amounts are in K (1K = 1000 coins), up to 6 decimal places. Tiers start at 1K.
+                        </p>
                         {form.tiers.map((tier, i) => (
                             <div key={i} className="mb-2 flex items-center gap-2 text-sm">
                                 <input
-                                    type="number"
-                                    value={tier.min_amount}
-                                    placeholder="Min"
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={tier.min_k}
+                                    placeholder="Start"
                                     onChange={(e) =>
                                         set(
                                             'tiers',
-                                            form.tiers.map((t, j) =>
-                                                j === i ? { ...t, min_amount: Number(e.target.value) } : t,
-                                            ),
+                                            form.tiers.map((t, j) => (j === i ? { ...t, min_k: e.target.value } : t)),
                                         )
                                     }
                                     className="adm-input"
                                     style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
-                                <span style={{ color: 'var(--muted)' }}>–</span>
+                                <span style={{ color: 'var(--muted)' }}>K –</span>
                                 <input
-                                    type="number"
-                                    value={tier.max_amount}
-                                    placeholder="Max"
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={tier.max_k}
+                                    placeholder="End"
                                     onChange={(e) =>
                                         set(
                                             'tiers',
-                                            form.tiers.map((t, j) =>
-                                                j === i ? { ...t, max_amount: Number(e.target.value) } : t,
-                                            ),
+                                            form.tiers.map((t, j) => (j === i ? { ...t, max_k: e.target.value } : t)),
                                         )
                                     }
                                     className="adm-input"
                                     style={{ width: '6.5rem', padding: '0.4rem 0.6rem' }}
                                 />
-                                <span style={{ color: 'var(--muted)' }}>@</span>
+                                <span style={{ color: 'var(--muted)' }}>K @</span>
                                 <input
                                     value={tier.price_per_k}
                                     placeholder="Price / K"

@@ -35,8 +35,13 @@ fn decimal_f64(value: &Decimal) -> f64 {
 #[derive(Serialize)]
 struct TierView {
     id: i64,
-    min_amount: i64,
-    max_amount: i64,
+    /// Raw bounds as numbers for the order form's client-side tier
+    /// matching (preview only — the server recalculates exactly).
+    min_amount: f64,
+    max_amount: f64,
+    /// Exact K bounds as trimmed decimal strings (display).
+    min_k: String,
+    max_k: String,
     price_per_k: String,
     price_per_k_value: f64,
     display_range: String,
@@ -46,8 +51,10 @@ impl From<&PriceTier> for TierView {
     fn from(tier: &PriceTier) -> Self {
         Self {
             id: tier.id,
-            min_amount: tier.min_amount,
-            max_amount: tier.max_amount,
+            min_amount: tier.min_amount.to_f64().unwrap_or(0.0),
+            max_amount: tier.max_amount.to_f64().unwrap_or(0.0),
+            min_k: tier.min_k().normalized().to_string(),
+            max_k: tier.max_k().normalized().to_string(),
             price_per_k: tier.price_per_k.to_string(),
             price_per_k_value: decimal_f64(&tier.price_per_k),
             display_range: tier.display_range(),
@@ -119,9 +126,10 @@ async fn active_coin(id: i64) -> laravel::Result<Coin> {
 }
 
 async fn tier_for(coin_id: i64, amount: i64) -> laravel::Result<Option<PriceTier>> {
+    let amount = Decimal::from(amount);
     PriceTier::query()
         .filter(PriceTier::coin_id.eq(coin_id))
-        .filter(PriceTier::min_amount.le(amount))
+        .filter(PriceTier::min_amount.le(amount.clone()))
         .filter(PriceTier::max_amount.ge(amount))
         .order_by(PriceTier::min_amount.asc())
         .first()

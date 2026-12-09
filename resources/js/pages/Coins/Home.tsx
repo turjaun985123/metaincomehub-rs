@@ -7,6 +7,8 @@ interface Tier {
     id: number;
     min_amount: number;
     max_amount: number;
+    min_k: string;
+    max_k: string;
     price_per_k: string;
     price_per_k_value: number;
     display_range: string;

@@ -66,6 +66,17 @@ pub fn routes(route: &mut Router) {
         .post("/admin/login/", admin_auth::login)
         .middleware(Throttle::per_minute(10).bucket("admin-login"));
     route.post("/admin/logout/", admin_auth::logout);
+    // Telegram-based forgot password (user order 2026-12-09): the code
+    // is sent by the bot to the admin's linked Telegram account. Both
+    // POSTs are throttled like the login POST.
+    route.get("/admin/forgot/", admin_auth::forgot_page);
+    route
+        .post("/admin/forgot/", admin_auth::forgot)
+        .middleware(Throttle::per_minute(10).bucket("admin-forgot"));
+    route.get("/admin/forgot/reset/", admin_auth::reset_page);
+    route
+        .post("/admin/forgot/reset/", admin_auth::reset)
+        .middleware(Throttle::per_minute(10).bucket("admin-forgot-reset"));
 
     // Custom admin panel (is_admin-gated inside the handlers). The
     // router is trailing-slash-insensitive, so the dashboard route

@@ -124,7 +124,7 @@ async fn coin_crud_with_inlines_and_toggle(app: Application) {
             ("sender_token_label", "Coupon"),
             (
                 "tiers_json",
-                r#"[{"min_amount":1000,"max_amount":10000,"price_per_k":"50.00"}]"#,
+                r#"[{"min_k":"1","max_k":"10","price_per_k":"50.00"}]"#,
             ),
             ("receivers_json", r#"[{"username":"@recv","note":"main"}]"#),
         ])
@@ -139,7 +139,12 @@ async fn coin_crud_with_inlines_and_toggle(app: Application) {
         .await
         .expect("tiers");
     assert_eq!(tiers.len(), 1);
-    assert_eq!(tiers[0].price_per_k.to_string(), "50.00");
+    // Tiers are entered in K (user order 2026-12-09) and stored as raw
+    // Decimal bounds: 1K–10K at 50.00 per K.
+    let dec = |s: &str| s.parse::<laravel::numeric::Decimal>().expect("decimal");
+    assert_eq!(tiers[0].min_amount, dec("1000"));
+    assert_eq!(tiers[0].max_amount, dec("10000"));
+    assert_eq!(tiers[0].price_per_k, dec("50"));
 
     // Toggle sender token flips the flag and reports the label.
     app.post(format!("/admin/coins/{}/toggle-sender-token/", coin.id))
@@ -155,6 +160,67 @@ async fn coin_crud_with_inlines_and_toggle(app: Application) {
         .assert_redirect_to("/admin/coins/");
     assert_eq!(Coin::query().count().await.expect("count"), 0);
     assert_eq!(PriceTier::query().count().await.expect("count"), 0);
+}
+
+fn coin_form(tiers_json: &str) -> Vec<(&str, &str)> {
+    vec![
+        ("name", "TierCoin"),
+        ("description", "desc"),
+        ("is_active", "true"),
+        ("order", "3"),
+        ("require_sender_token", "false"),
+        ("sender_token_label", ""),
+        ("tiers_json", tiers_json),
+        ("receivers_json", "[]"),
+    ]
+}
+
+#[laravel::test]
+async fn coin_tier_six_decimal_places_save_exactly(app: Application) {
+    // User order 2026-12-09: tiers are entered in K with up to 6
+    // decimal places; storage keeps exact raw Decimal bounds.
+    let admin = make_user("tier6-admin@telegram.local", true).await;
+
+    app.post("/admin/coins/new/")
+        .acting_as(&admin)
+        .form(coin_form(r#"[{"min_k":"1.000001","max_k":"2.123456","price_per_k":"0.000001"}]"#))
+        .await
+        .assert_redirect_to("/admin/coins/");
+
+    let tiers = PriceTier::query().get().await.expect("tiers");
+    assert_eq!(tiers.len(), 1);
+    let dec = |s: &str| s.parse::<laravel::numeric::Decimal>().expect("decimal");
+    assert_eq!(tiers[0].min_amount, dec("1000.001"));
+    assert_eq!(tiers[0].max_amount, dec("2123.456"));
+    assert_eq!(tiers[0].price_per_k, dec("0.000001"));
+}
+
+#[laravel::test]
+async fn coin_tier_seven_decimal_places_are_rejected(app: Application) {
+    // More than 6 decimal places is a hard error — money-like inputs
+    // are never silently rounded.
+    let admin = make_user("tier7-admin@telegram.local", true).await;
+
+    app.post("/admin/coins/new/")
+        .acting_as(&admin)
+        .form(coin_form(r#"[{"min_k":"1.0000001","max_k":"2","price_per_k":"1"}]"#))
+        .await
+        .assert_redirect_to("/admin/coins/new/");
+    assert_eq!(Coin::query().count().await.expect("count"), 0);
+    assert_eq!(PriceTier::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
+async fn coin_tier_start_below_one_k_is_rejected(app: Application) {
+    // User order 2026-12-09: tiers start at 1K, not below.
+    let admin = make_user("tierlow-admin@telegram.local", true).await;
+
+    app.post("/admin/coins/new/")
+        .acting_as(&admin)
+        .form(coin_form(r#"[{"min_k":"0.5","max_k":"2","price_per_k":"1"}]"#))
+        .await
+        .assert_redirect_to("/admin/coins/new/");
+    assert_eq!(Coin::query().count().await.expect("count"), 0);
 }
 
 #[laravel::test]

@@ -436,6 +436,66 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   `/start`s stays banned and out of the audience. Registration is
   best-effort in the webhook and never breaks the start-message reply.
   Tests: `tests/webhook_start.rs` (7).
+- **2026-12-09 — price tiers are K-based with 6-decimal precision**
+  (user order: "default value is one K; add tier e suru hobe 1K theke,
+  1 theke noy; doshomiker por 6 songkha porjonto nite parbe — start
+  tier, end tier and amount/K everywhere"). Before: coin `PriceTier`
+  bounds were entered and stored as raw integer coin counts
+  (`min_amount`/`max_amount` i64) with `price_per_k` at decimal(10,2);
+  the RS admin form took raw counts (itself a deviation — the original
+  Django admin form entered K via `min_k`/`max_k` DecimalFields).
+  After: the admin form enters **K units** for start tier, end tier
+  and price per K, each accepting **up to 6 decimal places**; more
+  precision is **rejected with a clear error** (money-like inputs are
+  never silently rounded), the minimum tier start is **1 (K units)**
+  per the user's explicit order, and the add-tier form defaults the
+  start to `1`. Storage keeps raw-coin semantics as exact Decimals so
+  the calculator stays in one unit and existing integer rows convert
+  exactly: migration `000010` widens `price_tiers.min_amount`/
+  `max_amount` to decimal(18,6), `price_per_k` to decimal(16,6), and
+  `orders.total_amount` to decimal(18,6) (6dp-derived totals no longer
+  round to 2dp). The public calculator already did exact Decimal math
+  (`amount/1000 × price_per_k`) and is unchanged in behaviour, now fed
+  by exact bounds; tier ranges display in K with trailing zeros
+  trimmed (`1.5K`, `1.000001K – 2.123456K`) via the shared
+  `format_k` helper in admin and public pages. Instagram
+  `SessionPricingTier` counts are discrete OK counts — no K unit
+  exists there, so counts stay integral (flagged tension with the
+  user's "everywhere": there is nothing to express in K), while
+  `price_per_ok` gets the identical 6dp rule (column widened to
+  decimal(16,6), >6dp rejected). Tests: `tests/coins.rs` (6dp
+  exactness: 1.000001K–2.123456K at 0.000001/K ⇒ 2000 coins total
+  exactly 0.000002), `tests/admin_orders.rs` (K entry stored as exact
+  raw bounds; 7dp rejected; start below 1K rejected),
+  `tests/admin_instagram.rs` (6dp `price_per_ok` saves; 7dp rejected).
+- **2026-12-09 — Telegram-based forgot password for the web admin
+  panel** (user order: "Telegram diye forgot-password feature banao").
+  The original relied on Django admin's email password reset; this app
+  has **no mail channel — Telegram is its channel**, so recovery is
+  delivered by the bot instead. `GET/POST /admin/forgot/` (throttled
+  10/min like the login POST) always answers with the same generic
+  message ("If that admin account exists and has Telegram linked, a
+  reset code has been sent.") — no account enumeration. For an admin
+  with a linked `TelegramProfile` it generates a 6-digit code, stores
+  only its SHA-256 hash (`admin_password_resets`, migration `000011`:
+  user_id, code_hash, expires_at, attempts, used_at), and sends the
+  code to the profile's telegram_id. Rules: 10-minute expiry,
+  single-use, at most 5 verification attempts (wrong tries increment
+  `attempts`), a fresh code invalidates earlier unused ones, resend
+  cooldown 1/minute and cap 5/hour per account. `GET/POST
+  /admin/forgot/reset/` verifies hash + expiry + attempts; on success
+  it sets the new password, burns the code, deletes the user's other
+  outstanding codes and all their `bot_admin_sessions`; other **web**
+  sessions are invalidated by the framework itself (each session
+  carries a fingerprint of the password hash, so a changed hash fails
+  their next request — framework behaviour, not app code). All code
+  failures show one generic "Invalid or expired code." Admins without
+  a linked Telegram profile get the generic response and no code
+  (recovery stays owner-assisted); the attempt is logged server-side.
+  Tests: `tests/admin_forgot.rs` (8: happy path with new/old password
+  login checks, wrong code + attempts counted, expired rejected,
+  reuse rejected, non-admin / no-profile / unknown username all
+  generic with zero Telegram sends).
 
 ## Upgrades
 

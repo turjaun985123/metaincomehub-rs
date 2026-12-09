@@ -237,6 +237,9 @@ export default function AdminSessionEdit({ session }: { session: SessionForm }) 
                                 + Add tier
                             </button>
                         </div>
+                        <p className="mb-2 text-xs" style={{ color: 'var(--muted)' }}>
+                            Counts are whole OKs; the price per OK accepts up to 6 decimal places.
+                        </p>
                         {form.tiers.map((tier, i) => (
                             <div key={i} className="mb-2 flex items-center gap-2 text-sm">
                                 <span style={{ color: 'var(--muted)' }}>From</span>

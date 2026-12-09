@@ -21,6 +21,23 @@ pub struct User {
     pub updated_at: Timestamp,
 }
 
+/// A Telegram-delivered admin password reset code (user order
+/// 2026-12-09). Only the SHA-256 hash of the 6-digit code is stored;
+/// codes expire after 10 minutes, allow at most 5 verification
+/// attempts, and are single-use.
+#[model]
+pub struct AdminPasswordReset {
+    pub id: i64,
+    pub user_id: i64,
+    pub code_hash: String,
+    pub expires_at: Timestamp,
+    #[default]
+    pub attempts: i64,
+    pub used_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
 #[factory(User)]
 pub struct UserFactory;
 

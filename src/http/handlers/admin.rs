@@ -406,7 +406,7 @@ async fn order_view(order: &crate::models::Order) -> AdminOrderView {
         coin_name: coin.map(|c| c.name).unwrap_or_default(),
         username,
         sender_token: order.sender_token.clone(),
-        amount_k: format!("{:.2}K", order.coin_amount as f64 / 1000.0),
+        amount_k: crate::models::format_k(&order.coin_amount_k()),
         total_amount: order.total_amount.to_string(),
         status: order.status.clone(),
         created_at: crate::services::telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
@@ -606,8 +606,10 @@ pub async fn orders_bulk(
 
 #[derive(Serialize)]
 struct TierFormView {
-    min_amount: i64,
-    max_amount: i64,
+    /// Tier bounds are entered and shown in K (user order 2026-12-09),
+    /// as exact decimal strings — never JS numbers, so 6dp survives.
+    min_k: String,
+    max_k: String,
     price_per_k: String,
 }
 
@@ -651,8 +653,8 @@ async fn coin_form_view(coin: &Coin) -> laravel::Result<CoinFormView> {
         tiers: tiers
             .iter()
             .map(|t| TierFormView {
-                min_amount: t.min_amount,
-                max_amount: t.max_amount,
+                min_k: t.min_k().normalized().to_string(),
+                max_k: t.max_k().normalized().to_string(),
                 price_per_k: t.price_per_k.to_string(),
             })
             .collect(),
@@ -701,7 +703,61 @@ pub struct CoinFormInput {
     pub receivers_json: Option<String>,
 }
 
-async fn save_coin_children(coin_id: i64, input: &CoinFormInput) -> laravel::Result<()> {
+/// Parse + validate the `tiers_json` payload (user order 2026-12-09).
+/// Bounds are entered in K and may carry up to 6 decimal places; more
+/// precision is rejected with a clear error (never silently rounded —
+/// these are money-like inputs). Tiers start at 1K: the start may not
+/// be below 1. Returns `(min_raw, max_raw, price_per_k)` as exact
+/// decimals — storage stays in raw coins (K × 1000), so 1.000001K is
+/// stored as exactly 1000.001 raw.
+fn parse_tier_inputs(
+    raw: Option<&str>,
+) -> Result<Vec<(laravel::numeric::Decimal, laravel::numeric::Decimal, laravel::numeric::Decimal)>, String> {
+    use laravel::numeric::Decimal;
+    let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Ok(vec![]);
+    };
+    let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+    let mut parsed = Vec::with_capacity(tiers.len());
+    for (i, tier) in tiers.iter().enumerate() {
+        let n = i + 1;
+        let field = |key: &str, label: &str| -> Result<Decimal, String> {
+            let text = match &tier[key] {
+                serde_json::Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),
+                serde_json::Value::Number(num) => num.to_string(),
+                _ => return Err(format!("Tier {n}: {label} is required.")),
+            };
+            let value: Decimal = text
+                .parse()
+                .map_err(|_| format!("Tier {n}: {label} must be a number."))?;
+            if value.fractional_digit_count() > 6 {
+                return Err(format!("Tier {n}: {label} supports up to 6 decimal places."));
+            }
+            Ok(value)
+        };
+        let min_k = field("min_k", "the start (K)")?;
+        let max_k = field("max_k", "the end (K)")?;
+        let price = field("price_per_k", "the price per K")?;
+        if min_k < Decimal::from(1) {
+            return Err(format!("Tier {n}: tiers start at 1K — the start cannot be below 1."));
+        }
+        if max_k < min_k {
+            return Err(format!("Tier {n}: the end cannot be below the start."));
+        }
+        if price < Decimal::default() {
+            return Err(format!("Tier {n}: the price per K cannot be negative."));
+        }
+        let thousand = Decimal::from(1000);
+        parsed.push((min_k * thousand.clone(), max_k * thousand, price));
+    }
+    Ok(parsed)
+}
+
+async fn save_coin_children(
+    coin_id: i64,
+    tiers: &[(laravel::numeric::Decimal, laravel::numeric::Decimal, laravel::numeric::Decimal)],
+    input: &CoinFormInput,
+) -> laravel::Result<()> {
     // Replace tiers + receivers wholesale (inline-editing semantics).
     for tier in crate::models::PriceTier::query()
         .filter(crate::models::PriceTier::coin_id.eq(coin_id))
@@ -717,21 +773,14 @@ async fn save_coin_children(coin_id: i64, input: &CoinFormInput) -> laravel::Res
     {
         receiver.delete().await?;
     }
-    if let Some(raw) = input.tiers_json.as_deref().filter(|s| !s.trim().is_empty()) {
-        let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
-        for tier in tiers {
-            let price: laravel::numeric::Decimal = tier["price_per_k"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or_default();
-            create!(crate::models::PriceTier {
-                coin_id,
-                min_amount: tier["min_amount"].as_i64().unwrap_or(0),
-                max_amount: tier["max_amount"].as_i64().unwrap_or(0),
-                price_per_k: price,
-            })
-            .await?;
-        }
+    for (min_amount, max_amount, price_per_k) in tiers {
+        create!(crate::models::PriceTier {
+            coin_id,
+            min_amount: min_amount.clone(),
+            max_amount: max_amount.clone(),
+            price_per_k: price_per_k.clone(),
+        })
+        .await?;
     }
     if let Some(raw) = input.receivers_json.as_deref().filter(|s| !s.trim().is_empty()) {
         let receivers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
@@ -755,6 +804,13 @@ pub async fn coin_store(user: Authenticated<User>, request: Request) -> laravel:
         inertia::flash("error", "Coin name is required.")?;
         return Ok(Redirect::to("/admin/coins/new/").into_response());
     }
+    let tiers = match parse_tier_inputs(input.tiers_json.as_deref()) {
+        Ok(tiers) => tiers,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to("/admin/coins/new/").into_response());
+        }
+    };
     let coin = create!(Coin {
         name,
         description: input.description.clone().unwrap_or_default(),
@@ -768,7 +824,7 @@ pub async fn coin_store(user: Authenticated<User>, request: Request) -> laravel:
             .unwrap_or_else(|| "Sender Username / Coupon Code".to_string()),
     })
     .await?;
-    save_coin_children(coin.id, &input).await?;
+    save_coin_children(coin.id, &tiers, &input).await?;
     inertia::flash("status", "Coin created.")?;
     Ok(Redirect::to("/admin/coins/").into_response())
 }
@@ -786,6 +842,13 @@ pub async fn coin_update(
         inertia::flash("error", "Coin name is required.")?;
         return Ok(Redirect::to(format!("/admin/coins/{id}/edit/")).into_response());
     }
+    let tiers = match parse_tier_inputs(input.tiers_json.as_deref()) {
+        Ok(tiers) => tiers,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to(format!("/admin/coins/{id}/edit/")).into_response());
+        }
+    };
     update!(coin {
         name,
         description: input.description.clone().unwrap_or_default(),
@@ -799,7 +862,7 @@ pub async fn coin_update(
             .unwrap_or_else(|| "Sender Username / Coupon Code".to_string()),
     })
     .await?;
-    save_coin_children(id, &input).await?;
+    save_coin_children(id, &tiers, &input).await?;
     inertia::flash("status", "Coin updated.")?;
     Ok(Redirect::to("/admin/coins/").into_response())
 }
@@ -825,6 +888,7 @@ pub async fn coin_delete(user: Authenticated<User>, Params(id): Params<i64>) -> 
     }
     save_coin_children(
         id,
+        &[],
         &CoinFormInput {
             name: None,
             description: None,

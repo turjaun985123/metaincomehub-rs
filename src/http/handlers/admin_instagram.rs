@@ -230,7 +230,49 @@ fn parse_time(raw: Option<&str>, fallback: Time) -> Time {
     Time::new(h, m.clamp(0, 59), 0, 0).unwrap_or(fallback)
 }
 
-async fn save_session_children(session_id: i64, input: &SessionFormInput) -> laravel::Result<()> {
+/// Parse + validate the session `tiers_json` payload. Counts stay
+/// integral (they count discrete OKs — there is no K unit here), but
+/// the price per OK follows the same money rule as coin tiers (user
+/// order 2026-12-09): up to 6 decimal places, never silently rounded.
+fn parse_session_tier_inputs(
+    raw: Option<&str>,
+) -> Result<Vec<(i64, Option<i64>, laravel::numeric::Decimal)>, String> {
+    use laravel::numeric::Decimal;
+    let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Ok(vec![]);
+    };
+    let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
+    let mut parsed = Vec::with_capacity(tiers.len());
+    for (i, tier) in tiers.iter().enumerate() {
+        let n = i + 1;
+        let price_text = match &tier["price_per_ok"] {
+            serde_json::Value::String(s) if !s.trim().is_empty() => s.trim().to_string(),
+            serde_json::Value::Number(num) => num.to_string(),
+            _ => return Err(format!("Tier {n}: the price per OK is required.")),
+        };
+        let price: Decimal = price_text
+            .parse()
+            .map_err(|_| format!("Tier {n}: the price per OK must be a number."))?;
+        if price.fractional_digit_count() > 6 {
+            return Err(format!("Tier {n}: the price per OK supports up to 6 decimal places."));
+        }
+        if price < Decimal::default() {
+            return Err(format!("Tier {n}: the price per OK cannot be negative."));
+        }
+        parsed.push((
+            tier["min_count"].as_i64().unwrap_or(0),
+            tier["max_count"].as_i64(),
+            price,
+        ));
+    }
+    Ok(parsed)
+}
+
+async fn save_session_children(
+    session_id: i64,
+    tiers: &[(i64, Option<i64>, laravel::numeric::Decimal)],
+    input: &SessionFormInput,
+) -> laravel::Result<()> {
     for column in SessionColumn::query()
         .filter(SessionColumn::session_id.eq(session_id))
         .get()
@@ -259,21 +301,14 @@ async fn save_session_children(session_id: i64, input: &SessionFormInput) -> lar
             .await?;
         }
     }
-    if let Some(raw) = input.tiers_json.as_deref().filter(|s| !s.trim().is_empty()) {
-        let tiers: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap_or_default();
-        for tier in tiers {
-            let price: laravel::numeric::Decimal = tier["price_per_ok"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or_default();
-            create!(SessionPricingTier {
-                session_id,
-                min_count: tier["min_count"].as_i64().unwrap_or(0),
-                max_count: tier["max_count"].as_i64(),
-                price_per_ok: price,
-            })
-            .await?;
-        }
+    for (min_count, max_count, price_per_ok) in tiers {
+        create!(SessionPricingTier {
+            session_id,
+            min_count: *min_count,
+            max_count: *max_count,
+            price_per_ok: price_per_ok.clone(),
+        })
+        .await?;
     }
     Ok(())
 }
@@ -286,6 +321,13 @@ pub async fn session_store(user: Authenticated<User>, request: Request) -> larav
         inertia::flash("error", "Session title is required.")?;
         return Ok(Redirect::to("/admin/sessions/new/").into_response());
     }
+    let tiers = match parse_session_tier_inputs(input.tiers_json.as_deref()) {
+        Ok(tiers) => tiers,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to("/admin/sessions/new/").into_response());
+        }
+    };
     let session = create!(SubmissionSession {
         title,
         description: input.description.clone().unwrap_or_default(),
@@ -294,7 +336,7 @@ pub async fn session_store(user: Authenticated<User>, request: Request) -> larav
         is_active: input.is_active.as_deref() == Some("true"),
     })
     .await?;
-    save_session_children(session.id, &input).await?;
+    save_session_children(session.id, &tiers, &input).await?;
     inertia::flash("status", "Session created.")?;
     Ok(Redirect::to("/admin/sessions/").into_response())
 }
@@ -312,6 +354,13 @@ pub async fn session_update(
         inertia::flash("error", "Session title is required.")?;
         return Ok(Redirect::to(format!("/admin/sessions/{id}/edit/")).into_response());
     }
+    let tiers = match parse_session_tier_inputs(input.tiers_json.as_deref()) {
+        Ok(tiers) => tiers,
+        Err(message) => {
+            inertia::flash("error", message)?;
+            return Ok(Redirect::to(format!("/admin/sessions/{id}/edit/")).into_response());
+        }
+    };
     let (open_fallback, close_fallback) = (session.open_time, session.close_time);
     update!(session {
         title,
@@ -321,7 +370,7 @@ pub async fn session_update(
         is_active: input.is_active.as_deref() == Some("true"),
     })
     .await?;
-    save_session_children(id, &input).await?;
+    save_session_children(id, &tiers, &input).await?;
     inertia::flash("status", "Session updated.")?;
     Ok(Redirect::to("/admin/sessions/").into_response())
 }
@@ -331,6 +380,7 @@ pub async fn session_delete(user: Authenticated<User>, Params(id): Params<i64>) 
     let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
     save_session_children(
         id,
+        &[],
         &SessionFormInput {
             title: None,
             description: None,

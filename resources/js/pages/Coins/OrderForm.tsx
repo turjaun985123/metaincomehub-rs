@@ -42,11 +42,6 @@ async function hashFile(file: File): Promise<string> {
         .join('');
 }
 
-function formatK(raw: number): string {
-    const num = raw / 1000;
-    return num % 1 === 0 ? `${num}K` : `${num.toFixed(2)}K`;
-}
-
 /** Source `coins/order_form.html` incl. its client-side price calc,
  * duplicate-screenshot guard and submit checklist. Markup and classes
  * are the template's own (see resources/css/app.css). */
@@ -74,7 +69,7 @@ export default function OrderForm({ coin, saved_methods, profile }: Props) {
             if (rawAmount >= tier.min_amount && rawAmount <= tier.max_amount) {
                 return {
                     total: (rawAmount / 1000) * tier.price_per_k_value,
-                    label: `Tier: ${formatK(tier.min_amount)}–${formatK(tier.max_amount)} @ ${tier.price_per_k}/K`,
+                    label: `Tier: ${tier.display_range} @ ${tier.price_per_k}/K`,
                 };
             }
         }

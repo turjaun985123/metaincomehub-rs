@@ -38,8 +38,8 @@ async fn make_coin_with_tier() -> (Coin, PriceTier) {
     .expect("coin");
     let tier = create!(PriceTier {
         coin_id: coin.id,
-        min_amount: 1000,
-        max_amount: 10000,
+        min_amount: laravel::numeric::Decimal::from(1000),
+        max_amount: laravel::numeric::Decimal::from(10000),
         price_per_k: "50.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
     })
     .await
@@ -88,6 +88,39 @@ async fn calculate_price_rejects_out_of_range_amounts(app: Application) {
         .await
         .assert_status(400)
         .assert_json(json!({ "error": "Amount out of range" }));
+}
+
+#[laravel::test]
+async fn calculate_price_is_exact_at_six_decimal_places(app: Application) {
+    // K-based tiers with 6dp precision (user order 2026-12-09): the
+    // tier spans 1.000001K – 2.123456K (stored raw as Decimal
+    // 1000.001 – 2123.456) at 0.000001 per K. 2000 raw coins = 2K, so
+    // the exact total is 2 × 0.000001 = 0.000002 — no f64 drift.
+    let user = make_user(&app).await;
+    let coin = create!(Coin {
+        name: "PreciseCoin",
+        description: "6dp coin",
+        is_active: true,
+        order: 2,
+    })
+    .await
+    .expect("coin");
+    create!(PriceTier {
+        coin_id: coin.id,
+        min_amount: "1000.001".parse::<laravel::numeric::Decimal>().expect("decimal"),
+        max_amount: "2123.456".parse::<laravel::numeric::Decimal>().expect("decimal"),
+        price_per_k: "0.000001".parse::<laravel::numeric::Decimal>().expect("decimal"),
+    })
+    .await
+    .expect("tier");
+
+    app.get(format!("/coins/api/calculate/?coin_id={}&amount=2000", coin.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "total": 0.000002, "price_per_k": 0.000001, "tier_label": "1.000001K – 2.123456K" }));
 }
 
 #[laravel::test]

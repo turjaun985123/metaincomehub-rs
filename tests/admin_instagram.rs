@@ -78,6 +78,63 @@ async fn make_submission(session: &SubmissionSession, user: &User, username: &st
 }
 
 #[laravel::test]
+async fn session_tier_price_six_decimal_places_saves(app: Application) {
+    // The price per OK follows the same money rule as coin tiers
+    // (user order 2026-12-09): up to 6 decimal places, stored exactly.
+    // Counts stay integral — they count discrete OKs.
+    let admin = make_user("tier6-admin@telegram.local", true).await;
+
+    app.post("/admin/sessions/new/")
+        .acting_as(&admin)
+        .form([
+            ("title", "Precise Session"),
+            ("description", ""),
+            ("open_time", "09:00"),
+            ("close_time", "17:00"),
+            ("is_active", "true"),
+            ("columns_json", "[]"),
+            (
+                "tiers_json",
+                r#"[{"min_count":1,"max_count":null,"price_per_ok":"0.000001"}]"#,
+            ),
+        ])
+        .await
+        .assert_redirect_to("/admin/sessions/");
+
+    let tiers = SessionPricingTier::query().get().await.expect("tiers");
+    assert_eq!(tiers.len(), 1);
+    assert_eq!(tiers[0].min_count, 1);
+    assert_eq!(
+        tiers[0].price_per_ok,
+        "0.000001".parse::<laravel::numeric::Decimal>().expect("decimal")
+    );
+}
+
+#[laravel::test]
+async fn session_tier_price_seven_decimal_places_is_rejected(app: Application) {
+    let admin = make_user("tier7-admin@telegram.local", true).await;
+
+    app.post("/admin/sessions/new/")
+        .acting_as(&admin)
+        .form([
+            ("title", "Too Precise Session"),
+            ("description", ""),
+            ("open_time", "09:00"),
+            ("close_time", "17:00"),
+            ("is_active", "true"),
+            ("columns_json", "[]"),
+            (
+                "tiers_json",
+                r#"[{"min_count":1,"max_count":null,"price_per_ok":"0.0000001"}]"#,
+            ),
+        ])
+        .await
+        .assert_redirect_to("/admin/sessions/new/");
+    assert_eq!(SubmissionSession::query().count().await.expect("count"), 0);
+    assert_eq!(SessionPricingTier::query().count().await.expect("count"), 0);
+}
+
+#[laravel::test]
 async fn session_toggle_flips_active(app: Application) {
     let admin = make_user("tog-admin@telegram.local", true).await;
     let session = make_session().await;

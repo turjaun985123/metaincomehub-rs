@@ -23,7 +23,7 @@ use crate::models::User;
 pub const ADMIN_INTENDED: &str = "admin_intended";
 
 /// The panel's own auth endpoints must stay reachable for guests.
-const EXEMPT: [&str; 2] = ["/admin/login/", "/admin/logout/"];
+const EXEMPT: [&str; 4] = ["/admin/login/", "/admin/logout/", "/admin/forgot/", "/admin/forgot/reset/"];
 
 #[middleware]
 pub async fn admin_panel_gate(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {

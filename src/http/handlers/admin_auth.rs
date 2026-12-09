@@ -6,12 +6,18 @@
 //! matched by email or name, `is_admin` required, framework hash check.
 
 use laravel::auth::Auth;
+use laravel::config::Section;
 use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::time::{Timestamp, ToSpan};
+use sha2::{Digest, Sha256};
 
+use crate::config::services::Telegram;
 use crate::http::middleware::ADMIN_INTENDED;
-use crate::models::User;
+use crate::models::{AdminPasswordReset, BotAdminSession, TelegramProfile, User};
+use crate::services::telegram;
 
 #[laravel::input]
 pub struct AdminLoginInput {
@@ -82,5 +88,225 @@ pub async fn login(auth: Auth<User>, session: Session, request: Request) -> lara
 /// End the web session and return to the login page.
 pub async fn logout(auth: Auth<User>) -> laravel::Result<Response> {
     auth.logout().await?;
+    Ok(Redirect::to("/admin/login/").into_response())
+}
+
+// ── Forgot password (Telegram-delivered reset code) ─────────────────
+// User order 2026-12-09: the panel has no mail channel, so recovery
+// goes through the bot to the admin's linked Telegram account (the
+// original used Django admin's email reset). Every response is
+// generic — nothing reveals whether an account exists, is an admin,
+// or has Telegram linked.
+
+const FORGOT_GENERIC_MESSAGE: &str =
+    "If that admin account exists and has Telegram linked, a reset code has been sent.";
+const RESET_CODE_TTL_MINUTES: i64 = 10;
+const RESET_MAX_ATTEMPTS: i64 = 5;
+const RESET_HOURLY_CAP: i64 = 5;
+
+#[laravel::input]
+pub struct AdminForgotInput {
+    pub username: Option<String>,
+}
+
+#[laravel::input]
+pub struct AdminResetInput {
+    pub username: Option<String>,
+    pub code: Option<String>,
+    pub password: Option<String>,
+    pub password_confirmation: Option<String>,
+}
+
+fn now() -> Timestamp {
+    laravel::now().into()
+}
+
+/// The login lookup: a user matched by email or name.
+async fn find_user(username: &str) -> laravel::Result<Option<User>> {
+    Ok(User::query()
+        .filter(User::email.eq(username.to_string()))
+        .first()
+        .await?
+        .or(User::query()
+            .filter(User::name.eq(username.to_string()))
+            .first()
+            .await?))
+}
+
+fn hash_reset_code(user_id: i64, code: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("{user_id}:{code}").as_bytes()))
+}
+
+fn generate_reset_code() -> String {
+    let digest = Sha256::digest(laravel::str::random(32).as_bytes());
+    let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 900_000 + 100_000;
+    n.to_string()
+}
+
+pub async fn forgot_page() -> laravel::Result<Page> {
+    Ok(inertia::render("Admin/Forgot", props! {}))
+}
+
+/// Request a reset code. Always answers with the same generic message;
+/// a code is only created (and sent) for an admin with a linked
+/// Telegram profile, subject to the resend cooldown + hourly cap.
+pub async fn forgot(telegram_config: Section<Telegram>, request: Request) -> laravel::Result<Response> {
+    let input: AdminForgotInput = request.parse().unwrap_or(AdminForgotInput { username: None });
+    let username = input.username.unwrap_or_default().trim().to_string();
+
+    if !username.is_empty()
+        && let Some(user) = find_user(&username).await?
+        && user.is_admin
+    {
+        issue_reset_code(&user, telegram_config.bot_token()).await?;
+    }
+
+    inertia::flash("status", FORGOT_GENERIC_MESSAGE)?;
+    Ok(Redirect::to("/admin/forgot/").into_response())
+}
+
+async fn issue_reset_code(user: &User, bot_token: &str) -> laravel::Result<()> {
+    let user_id = user.id as i64;
+    let Some(profile) = TelegramProfile::query()
+        .filter(TelegramProfile::user_id.eq(user_id))
+        .first()
+        .await?
+    else {
+        // No Telegram link: recovery for this account stays
+        // owner-assisted. Logged server-side only — the response
+        // the requester sees stays generic.
+        tracing::warn!(user_id, "admin password reset requested but no telegram profile is linked");
+        return Ok(());
+    };
+
+    // Resend cooldown: at most one code per minute per account.
+    let recent = AdminPasswordReset::query()
+        .filter(AdminPasswordReset::user_id.eq(user_id))
+        .filter(AdminPasswordReset::created_at.gt(laravel::now() + (-1).minutes()))
+        .count()
+        .await?;
+    if recent > 0 {
+        return Ok(());
+    }
+    // Hourly cap: at most 5 codes per account per hour.
+    let last_hour = AdminPasswordReset::query()
+        .filter(AdminPasswordReset::user_id.eq(user_id))
+        .filter(AdminPasswordReset::created_at.gt(laravel::now() + (-1).hours()))
+        .count()
+        .await?;
+    if last_hour >= RESET_HOURLY_CAP {
+        return Ok(());
+    }
+
+    // A fresh code invalidates every earlier unused code.
+    for stale in AdminPasswordReset::query()
+        .filter(AdminPasswordReset::user_id.eq(user_id))
+        .filter(AdminPasswordReset::used_at.is_null())
+        .get()
+        .await?
+    {
+        stale.delete().await?;
+    }
+
+    let code = generate_reset_code();
+    create!(AdminPasswordReset {
+        user_id,
+        code_hash: hash_reset_code(user_id, &code),
+        expires_at: laravel::now() + RESET_CODE_TTL_MINUTES.minutes(),
+    })
+    .await?;
+
+    let text = format!(
+        "🔐 MetaIncomeHub admin password reset\n\nYour reset code is: {code}\n\nEnter it on the reset page within {RESET_CODE_TTL_MINUTES} minutes. If you didn't request this, ignore this message — your password has not changed."
+    );
+    telegram::send_message_plain(bot_token, profile.telegram_id, &text, None).await?;
+    Ok(())
+}
+
+pub async fn reset_page() -> laravel::Result<Page> {
+    Ok(inertia::render("Admin/ForgotReset", props! {}))
+}
+
+fn invalid_reset() -> laravel::Result<Response> {
+    inertia::flash("error", "Invalid or expired code.")?;
+    Ok(Redirect::to("/admin/forgot/reset/").into_response())
+}
+
+/// Verify a reset code and set the new password. Code failures all
+/// share one generic error; a wrong try burns one of the code's 5
+/// attempts. On success the code is burned, every other outstanding
+/// code and all bot admin sessions for the account are dropped, and
+/// the changed password hash makes the framework reject the user's
+/// other web sessions on their next request (per-session password
+/// fingerprint).
+pub async fn reset(request: Request) -> laravel::Result<Response> {
+    let input: AdminResetInput = request.parse().unwrap_or(AdminResetInput {
+        username: None,
+        code: None,
+        password: None,
+        password_confirmation: None,
+    });
+    let username = input.username.unwrap_or_default().trim().to_string();
+    let code = input.code.unwrap_or_default().trim().to_string();
+    let password = input.password.unwrap_or_default();
+    let confirmation = input.password_confirmation.unwrap_or_default();
+
+    if password.len() < 8 {
+        inertia::flash("error", "New password must be at least 8 characters.")?;
+        return Ok(Redirect::to("/admin/forgot/reset/").into_response());
+    }
+    if password != confirmation {
+        inertia::flash("error", "Passwords do not match.")?;
+        return Ok(Redirect::to("/admin/forgot/reset/").into_response());
+    }
+
+    let Some(user) = find_user(&username).await?.filter(|u| u.is_admin) else {
+        return invalid_reset();
+    };
+    let user_id = user.id as i64;
+
+    let Some(mut entry) = AdminPasswordReset::query()
+        .filter(AdminPasswordReset::user_id.eq(user_id))
+        .filter(AdminPasswordReset::used_at.is_null())
+        .order_by(AdminPasswordReset::id.desc())
+        .first()
+        .await?
+    else {
+        return invalid_reset();
+    };
+
+    if entry.attempts >= RESET_MAX_ATTEMPTS || entry.expires_at <= now() {
+        return invalid_reset();
+    }
+
+    if entry.code_hash != hash_reset_code(user_id, &code) {
+        let attempts = entry.attempts + 1;
+        update!(entry { attempts }).await?;
+        return invalid_reset();
+    }
+
+    let mut user = user;
+    update!(user {
+        password: laravel::hash::make(&password).await?,
+    })
+    .await?;
+    update!(entry { used_at: Some(now()) }).await?;
+    for other in AdminPasswordReset::query()
+        .filter(AdminPasswordReset::user_id.eq(user_id))
+        .filter(AdminPasswordReset::used_at.is_null())
+        .get()
+        .await?
+    {
+        other.delete().await?;
+    }
+    for session in BotAdminSession::query()
+        .filter(BotAdminSession::user_id.eq(user_id))
+        .get()
+        .await?
+    {
+        session.delete().await?;
+    }
+
+    inertia::flash("status", "Password updated — sign in with your new password.")?;
     Ok(Redirect::to("/admin/login/").into_response())
 }

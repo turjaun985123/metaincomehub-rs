@@ -52,33 +52,37 @@ impl Coin {
 pub struct PriceTier {
     pub id: i64,
     pub coin_id: i64,
-    pub min_amount: i64,
-    pub max_amount: i64,
+    /// Raw-coin bounds held as exact decimals (user order 2026-12-09):
+    /// tiers are entered in K with up to 6 decimal places, so a bound
+    /// can be 1000.001 raw (= 1.000001K) — an integer column cannot
+    /// hold that. Semantics stay raw coins; K is an entry/display unit.
+    pub min_amount: Decimal,
+    pub max_amount: Decimal,
     pub price_per_k: Decimal,
 
     #[belongs_to]
     pub coin: BelongsTo<Coin>,
 }
 
+/// Format a K value with trailing zeros trimmed: `1.5K`, never `1.500000K`.
+pub fn format_k(k: &Decimal) -> String {
+    format!("{}K", k.normalized())
+}
+
 impl PriceTier {
-    pub fn min_k(&self) -> f64 {
-        self.min_amount as f64 / 1000.0
+    /// Tier start in K (thousands of coins), exact decimal.
+    pub fn min_k(&self) -> Decimal {
+        self.min_amount.clone() / Decimal::from(1000)
     }
 
-    pub fn max_k(&self) -> f64 {
-        self.max_amount as f64 / 1000.0
+    /// Tier end in K (thousands of coins), exact decimal.
+    pub fn max_k(&self) -> Decimal {
+        self.max_amount.clone() / Decimal::from(1000)
     }
 
-    /// Source `display_range()`: e.g. `1K – 5K`.
+    /// Source `display_range()`: e.g. `1K – 5K`, `1.000001K – 2.123456K`.
     pub fn display_range(&self) -> String {
-        fn fmt(k: f64) -> String {
-            if k == k.trunc() {
-                format!("{}K", k as i64)
-            } else {
-                format!("{k}K")
-            }
-        }
-        format!("{} – {}", fmt(self.min_k()), fmt(self.max_k()))
+        format!("{} – {}", format_k(&self.min_k()), format_k(&self.max_k()))
     }
 }
 
@@ -129,8 +133,10 @@ impl Order {
     pub const STATUS_APPROVED: &'static str = "approved";
     pub const STATUS_CANCELLED: &'static str = "cancelled";
 
-    pub fn coin_amount_k(&self) -> f64 {
-        self.coin_amount as f64 / 1000.0
+    /// Order amount in K, exact decimal (display + message formatting;
+    /// kept off f64 so 6dp-era values never drift).
+    pub fn coin_amount_k(&self) -> Decimal {
+        Decimal::from(self.coin_amount) / Decimal::from(1000)
     }
 }
 
