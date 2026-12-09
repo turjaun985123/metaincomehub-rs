@@ -11,7 +11,7 @@ name = "app"
 
 [dependencies]
 hex = "0.4"
-hmac = "0.12"
+hmac = "0.13"
 # Only the database drivers are compiled in: every shipped default
 # (session/cache/queue) is database-backed and nothing selects redis/sqs.
 laravel-rust = { version = "0.3", features = ["database-postgres", "database-sqlite"] }
