@@ -840,6 +840,12 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
      `tests/admin_forgot.rs` now targets the Security page (valid
      save, non-numeric rejection, non-admin 403 on both the page and
      the endpoint) and asserts the Dashboard prop is gone.
+  3. **Removed the same day:** the Analytics section (item 1) was
+     removed on the user's later order ("Analytics lagbe na",
+     2026-12-09) — route, handler, page component, both nav entries,
+     the `.ana-*` chart CSS and `tests/admin_analytics.rs` deleted;
+     `/admin/analytics/` now returns 404. The Security move
+     (item 2) stands unchanged.
 
 ## Upgrades
 

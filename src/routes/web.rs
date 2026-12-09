@@ -2,7 +2,7 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_analytics, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram, links,
+    admin, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram, links,
     payments, telegram_auth,
 };
 
@@ -101,7 +101,6 @@ pub fn routes(route: &mut Router) {
     route.post("/admin/broadcast/", admin::broadcast_store);
     // Literal-ish order: {id} routes after the index/store pair.
     route.get("/admin/", admin::dashboard);
-    route.get("/admin/analytics/", admin_analytics::analytics);
     route.get("/admin/orders/", admin::orders_index);
     route.get("/admin/orders/{order_id}/", admin::order_show);
     route.post("/admin/orders/bulk/", admin::orders_bulk);

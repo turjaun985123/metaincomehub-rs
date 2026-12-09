@@ -20,11 +20,9 @@ interface NavItem {
 /** Every admin section, in order. The desktop sidebar shows all of
  * them; the mobile tab bar keeps its four fixed tabs (Dashboard,
  * Orders, Coins, Broadcast) plus a "More" sheet with the rest —
- * Analytics and Security live in the sheet on mobile (user order
- * 2026-12-09). */
+ * Security lives in the sheet on mobile (user order 2026-12-09). */
 const NAV: NavItem[] = [
     { href: '/admin/', label: 'Dashboard', icon: 'fa-solid fa-gauge-high' },
-    { href: '/admin/analytics/', label: 'Analytics', icon: 'fa-solid fa-chart-line' },
     { href: '/admin/orders/', label: 'Orders', icon: 'fa-solid fa-receipt' },
     { href: '/admin/coins/', label: 'Coins', icon: 'fa-solid fa-coins' },
     { href: '/admin/broadcast/', label: 'Broadcast', icon: 'fa-solid fa-tower-broadcast' },
@@ -41,7 +39,6 @@ const MORE_LINKS: NavItem[] = NAV.filter((item) => !TAB_HREFS.includes(item.href
 
 const TITLES: Record<string, string> = {
     '/admin/': 'Dashboard',
-    '/admin/analytics/': 'Analytics',
     '/admin/orders/': 'Orders',
     '/admin/coins/': 'Coins',
     '/admin/broadcast/': 'Broadcast',
