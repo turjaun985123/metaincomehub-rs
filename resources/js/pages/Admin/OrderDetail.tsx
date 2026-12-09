@@ -1,8 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 import type { AdminOrder } from './Orders';
 import { CopyChip } from './Orders';
 
@@ -51,13 +50,12 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
     };
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/orders/">
             <Head title={`Admin · Order #${order.order_id}`} />
             <div className="admin-orders mx-auto max-w-[680px] py-8">
                 <h1 className="adm-title">
                     Order <span>#{order.order_id}</span>
                 </h1>
-                <AdminNav current="/admin/orders/" />
 
                 <div className={`order-card is-${order.status}`}>
                     <div className="order-card-header">
@@ -183,6 +181,6 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
                     </div>
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

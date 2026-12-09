@@ -19,9 +19,18 @@ Telegram secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
 ```sh
 cp .env.example .env   # then fill in real values locally
 ./metaincomehub-rs migrate --force   # if supported by this build; otherwise it migrates on boot per framework config
-./metaincomehub-rs                   # serves on APP_URL host/port
+./metaincomehub-rs serve             # serves on APP_URL host/port
+./metaincomehub-rs queue:work        # REQUIRED second process — see below
 curl http://localhost:8000/up        # health check
 ```
+
+**Two always-on processes are required:** `serve` (HTTP) **and**
+`queue:work` (the database queue worker). Broadcasts are dispatched as
+queue jobs (`SendBroadcast`); without a running worker they sit in
+`queued` state forever and are never delivered — this exact omission
+stalled a live broadcast on 2026-12-09. Run the worker from the same
+artifact directory with the same `.env`, and restart it whenever the
+server is restarted or a new artifact is deployed.
 
 ## Expose for verification (Cloudflare Tunnel — preferred over Pinggy)
 ```sh

@@ -1,8 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface BroadcastItem {
     id: number;
@@ -33,13 +32,12 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
     };
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/broadcast/">
             <Head title="Admin · Broadcast" />
             <div className="mx-auto max-w-[760px] py-8">
                 <h1 className="adm-title" style={{ marginBottom: '0.25rem' }}>
                     Admin · <span>Broadcast</span>
                 </h1>
-                <AdminNav current="/admin/broadcast/" />
                 <p className="adm-muted" style={{ marginBottom: '1.5rem' }}>
                     Send a message to every user who started the bot. Banned and blocked users are excluded. Sending is
                     queued and rate-limited to Telegram&apos;s limits, and resumes automatically if interrupted.
@@ -114,6 +112,6 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
                     {history.length === 0 && <p className="adm-muted">No broadcasts yet.</p>}
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

@@ -1,8 +1,7 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface Tier {
     min_amount: number;
@@ -53,13 +52,12 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
     };
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/coins/">
             <Head title="Admin · Coin" />
             <div className="mx-auto max-w-[680px] py-8">
                 <h1 className="adm-title">
                     {form.id ? 'Edit' : 'New'} <span>Coin</span>
                 </h1>
-                <AdminNav current="/admin/coins/" />
 
                 {flash?.error && <div className="adm-error">{flash.error}</div>}
 
@@ -280,6 +278,6 @@ export default function AdminCoinEdit({ coin }: { coin: CoinForm }) {
                     </button>
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

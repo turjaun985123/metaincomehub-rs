@@ -1,8 +1,7 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface BroadcastItem {
     id: number;
@@ -47,13 +46,12 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
     }, [active]);
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/broadcast/">
             <Head title="Admin · Broadcast" />
             <div className="mx-auto max-w-[760px] py-8">
                 <h1 className="adm-title" style={{ marginBottom: '0.25rem' }}>
                     Broadcast <span>#{broadcast.id}</span>
                 </h1>
-                <AdminNav current="/admin/broadcast/" />
                 <p className="adm-muted" style={{ marginBottom: '1.5rem' }}>
                     By {broadcast.sender} · {broadcast.created_at} · Status: {broadcast.status}
                     {active && ' · auto-refreshing'}
@@ -161,6 +159,6 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
                     )}
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

@@ -1,8 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface SubmissionItem {
     id: number;
@@ -30,13 +29,12 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
     const [search, setSearch] = useState(q);
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/submissions/">
             <Head title="Admin · Submissions" />
             <div className="mx-auto max-w-[860px] py-8">
                 <h1 className="adm-title">
                     Admin · <span>Submissions</span>
                 </h1>
-                <AdminNav current="/admin/submissions/" />
                 {flash?.error && <div className="adm-error">{flash.error}</div>}
                 {flash?.status && <div className="adm-success">{flash.status}</div>}
 
@@ -147,6 +145,6 @@ export default function AdminSubmissions({ submissions, sessions, session_id, q,
                     .
                 </p>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

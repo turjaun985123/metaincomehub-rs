@@ -204,13 +204,37 @@ live-only features surface, they get added to this list the same way.
     audience count, explicit confirm, live progress, delivery report;
     history list (who sent, when, text, counts).
   - Telegram limits done right: database queue job, chunked sending at
-    ≤ 25 msg/s (Bot API ≈30 msg/s global, ≈1 msg/s per chat — one
-    message per user per broadcast, so the global cap binds), `429`
-    `retry_after` honoured with backoff and RESUME (deliveries are
-    per-user rows; a restarted job only ever touches `queued` rows —
-    never restarts from zero), `403` (blocked/deactivated) marks the
-    delivery blocked and the profile `bot_blocked` (excluded from future
-    audiences), other errors retry up to 3 attempts then `failed`.
+    the Bot API's ≈30 msg/s global cap for distinct private chats
+    (≈1 msg/s per chat never binds — one message per user per
+    broadcast), `429` `retry_after` honoured with backoff and RESUME
+    (deliveries are per-user rows; a restarted job only ever touches
+    `queued` rows — never restarts from zero), `403` (blocked/deactivated)
+    marks the delivery blocked and the profile `bot_blocked` (excluded
+    from future audiences), other errors retry up to 3 attempts then
+    `failed`.
+  - **Speed pass (user order 2026-12-09 — "fast lagbe… must sobar kache
+    jete hobe"):** BEFORE: one-at-a-time sequential sends with a 40 ms
+    minimum interval between starts (≤25 starts/s on paper, but each
+    send awaited its full HTTP round trip, so real throughput was
+    ~3 msg/s and a 1,000-user broadcast took minutes). AFTER: sends run
+    through a shared pacer that starts at most one send every 34 ms
+    (~29/s, just under the global cap) while up to 25 sends are in
+    flight concurrently (`task::map`), so latency overlaps instead of
+    serialising; chunk size 100 → 250 (~9 s per chunk). Removed: the
+    sequential round-trip serialisation (the real bottleneck) and the
+    40 ms sequential pacing. Kept: the ~29/s start-rate cap (Telegram's
+    actual limit), the 1–60 s in-chunk 429 pause — now applied globally
+    to the whole run via the pacer, not just to one delivery — and the
+    job re-dispatch with the raw `retry_after` delay past the inline
+    wait budget (3 waits per delivery). Counters are now recomputed
+    from the delivery rows at chunk end (rows are the source of truth;
+    concurrent workers never race on the broadcast row, and a crashed
+    chunk self-heals on the next one). All reach-everyone guarantees
+    are unchanged: per-recipient rows, 429 resume, 403 → `bot_blocked`,
+    3-attempt failure policy, worker-restart resume. Tests:
+    `tests/broadcast.rs` — 60-recipient audience fully delivered in one
+    chunk; a run whose first 3 sends hit 429 still delivers all 10
+    recipients (13 requests total).
   - Persistence: `broadcasts` (sender, text, status, total/sent/failed/
     blocked counters, timestamps) + `broadcast_deliveries` (per-user
     status/attempts/error) so progress survives restarts.
@@ -255,13 +279,31 @@ required, framework hash check), establishes the web session via
 `auth.login` (the tg-login mechanism) and redirects to `/admin/`; failures
 return one generic "Invalid username or password." (no enumeration); the
 POST is throttled (10/min, own bucket). `POST /admin/logout/` clears the
-session; linked from the admin nav. The login page is deliberately NOT
+session; linked from the admin app-bar (see the app-shell deviation
+below). The login page is deliberately NOT
 marked `#[auth::page(login)]` — `require_telegram` keeps that mark so
 guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
 `tests/gate_matrix.rs` (7) cover the matrix rows 1, 2, 3, 5, 6, 7, 8, 10.
 
 ## User-ordered deviations from the source
 
+- **2026-12-09 — admin panel is a mobile-app shell, no site chrome**
+  (user order: "admin panel e footer header kono kichu lagbe na…
+  mobile apk jerokom sajano thake temon lagbe"). All `/admin/*` pages
+  now render inside a dedicated `AdminLayout`: a slim sticky top
+  app-bar (brand + section title, admin identity chip, logout), the
+  page content, and a fixed **bottom tab bar** (Home, Orders, Coins,
+  Broadcast, plus a "More" bottom sheet grouping Users, Instagram
+  Sessions, Submissions, and Configs · Links · Payments) with
+  safe-area padding and active-tab highlighting. The old pill
+  `AdminNav` and the public site `Layout` (`.nav-glass` navbar +
+  `.footer-glass` footer) no longer appear on admin pages; the public
+  site keeps the restored original header/footer untouched. Theme is
+  unchanged (dark #0a0e17, mint #00e68a, Space Grotesk/Outfit) — this is
+  a shell rearrangement only. The web login page stays a standalone
+  card, consistent with the shell. On desktop the tab bar's inner row
+  is centred at 620 px app width while pages keep their own content
+  max-width.
 - **2026-12-09 — `/start` registers the sender's profile** (user order:
   "/start dilei profile save koro"). The source's webhook answered `/start`
   with only the welcome message; profiles were created solely by WebApp

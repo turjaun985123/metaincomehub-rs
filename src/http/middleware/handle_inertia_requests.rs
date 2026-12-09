@@ -30,6 +30,15 @@ impl inertia::Middleware for HandleInertiaRequests {
             }
             None => None,
         };
+        // The admin app shell shows the signed-in admin's identity in its
+        // app-bar; non-admin users and guests get `null`.
+        let admin_user = match &user {
+            Some(user) if user.is_admin => Some(json!({
+                "name": user.name,
+                "email": user.email,
+            })),
+            _ => None,
+        };
         let socials = SocialLink::query()
             .filter(SocialLink::is_active.eq(true))
             .order_by(SocialLink::order.asc())
@@ -50,6 +59,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             name => laravel::config().app.name.clone(),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
             telegram_user,
+            admin_user,
             social_links,
         })
     }

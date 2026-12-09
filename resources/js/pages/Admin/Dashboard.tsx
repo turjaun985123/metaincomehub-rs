@@ -1,7 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface Props {
     stats: Record<string, number>;
@@ -21,13 +20,12 @@ const CARDS: Array<[string, string, string]> = [
 
 export default function AdminDashboard({ stats }: Props) {
     return (
-        <Layout>
+        <AdminLayout current="/admin/">
             <Head title="Admin · Dashboard" />
             <div className="mx-auto max-w-[860px] py-8">
                 <h1 className="adm-title">
                     Admin · <span>Dashboard</span>
                 </h1>
-                <AdminNav current="/admin/" />
                 <div className="grid gap-4 sm:grid-cols-3">
                     {CARDS.map(([key, label, href]) => (
                         <Link
@@ -46,6 +44,6 @@ export default function AdminDashboard({ stats }: Props) {
                     ))}
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

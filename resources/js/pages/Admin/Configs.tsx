@@ -1,8 +1,7 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface Row {
     id: number;
@@ -106,13 +105,12 @@ export default function AdminConfigs(props: Props) {
     });
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/configs/">
             <Head title="Admin · Configs" />
             <div className="mx-auto max-w-[760px] py-8">
                 <h1 className="adm-title">
                     Admin · <span>Configs</span>
                 </h1>
-                <AdminNav current="/admin/configs/" />
                 {flash?.status && <div className="adm-success">{flash.status}</div>}
 
                 <Section title="Bot Start Message">
@@ -350,6 +348,6 @@ export default function AdminConfigs(props: Props) {
                     </div>
                 </Section>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

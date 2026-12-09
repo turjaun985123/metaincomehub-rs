@@ -3333,31 +3333,213 @@ body {
    card/input/button rules for the pages the original admin rendered
    through Django/Unfold chrome.
    ════════════════════════════════════════════════════════════════════ */
-.admin-nav {
+/* Admin app shell (user order 2026-12-09): the panel is a mobile-app
+   surface — slim top app-bar + bottom tab bar, NO public site header or
+   footer. Content scrolls between the bars; both bars respect the
+   device safe areas. On desktop the tab bar's inner row stays centred
+   at app width while pages keep their own content max-width. */
+.admin-app {
+    min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-bottom: 1.5rem;
+    flex-direction: column;
+    background: var(--bg);
 }
-.admin-nav-link {
-    padding: 0.45rem 1rem;
-    border-radius: 100px;
+.admin-appbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(15, 21, 32, 0.85);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    padding-top: env(safe-area-inset-top);
+}
+.admin-appbar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    height: 3.5rem;
+    padding: 0 1rem;
+    max-width: 1200px;
+    margin: 0 auto;
+    width: 100%;
+}
+.admin-appbar-brand {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    min-width: 0;
+}
+.admin-appbar-section {
+    font-family: 'Outfit', sans-serif;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--accent);
+    white-space: nowrap;
+}
+.admin-appbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+.admin-appbar-user {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+.admin-appbar-avatar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #0a0e17;
+    font-family: 'Outfit', sans-serif;
+    font-size: 0.75rem;
+    font-weight: 800;
+    flex-shrink: 0;
+}
+.admin-appbar-name {
     font-size: 0.85rem;
     font-weight: 600;
-    background: rgba(255, 255, 255, 0.05);
     color: var(--fg);
-    border: 1px solid var(--border);
-    text-decoration: none;
-    transition: all 0.2s;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
-.admin-nav-link:hover {
+.admin-icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.2s;
+    flex-shrink: 0;
+}
+.admin-icon-btn:hover {
     border-color: var(--accent);
     color: var(--accent);
 }
-.admin-nav-link.active {
-    background: var(--accent);
-    color: #0a0e17;
-    border-color: var(--accent);
+.admin-main {
+    flex: 1;
+    width: 100%;
+    /* Clear the fixed tab bar (+ its safe-area padding). */
+    padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
+}
+.admin-tabbar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    background: rgba(15, 21, 32, 0.9);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom);
+}
+.admin-tabbar-inner {
+    display: flex;
+    max-width: 620px;
+    margin: 0 auto;
+}
+.admin-tab {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    padding: 0.55rem 0.25rem 0.45rem;
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.65rem;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 0.2s;
+}
+.admin-tab i {
+    font-size: 1.15rem;
+}
+.admin-tab:hover {
+    color: var(--fg);
+}
+.admin-tab.active {
+    color: var(--accent);
+}
+.admin-sheet-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+}
+.admin-sheet {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 46;
+    max-width: 620px;
+    margin: 0 auto;
+    background: #0f1520;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: 20px 20px 0 0;
+    padding: 0.5rem 1rem calc(1rem + env(safe-area-inset-bottom));
+}
+.admin-sheet-handle {
+    width: 2.5rem;
+    height: 0.25rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+    margin: 0.35rem auto 0.75rem;
+}
+.admin-sheet-link {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.85rem 0.5rem;
+    border-radius: 12px;
+    color: var(--fg);
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.2s;
+}
+.admin-sheet-link:hover {
+    background: rgba(255, 255, 255, 0.04);
+}
+.admin-sheet-link.active {
+    color: var(--accent);
+}
+.admin-sheet-link > i:first-child {
+    width: 1.25rem;
+    text-align: center;
+    color: var(--accent);
+}
+.admin-sheet-chevron {
+    margin-left: auto;
+    font-size: 0.7rem;
+    color: var(--muted);
 }
 
 .adm-title {

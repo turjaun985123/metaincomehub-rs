@@ -1,8 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 function xsrfToken(): string {
     const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
@@ -40,13 +39,12 @@ export default function AdminCoins({ coins }: Props) {
     };
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/coins/">
             <Head title="Admin · Coins" />
             <div className="mx-auto max-w-[760px] py-8">
                 <h1 className="adm-title" style={{ marginBottom: '0.25rem' }}>
                     Admin · <span>Coins</span>
                 </h1>
-                <AdminNav current="/admin/coins/" />
                 <div className="mb-5">
                     <Link href="/admin/coins/new/" className="adm-btn adm-btn-accent">
                         + New Coin
@@ -153,6 +151,6 @@ export default function AdminCoins({ coins }: Props) {
                     {coins.length === 0 && <p className="adm-muted">No coins yet.</p>}
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

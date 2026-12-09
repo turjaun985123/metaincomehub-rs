@@ -1,8 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 type SenderToken = string;
 
@@ -132,13 +131,12 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
     const empty = EMPTY_COPY[status_filter] ?? EMPTY_COPY[''];
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/orders/">
             <Head title="Admin · Orders" />
             <div className="admin-orders mx-auto max-w-[860px] py-8">
                 <h1 className="adm-title">
                     Admin · <span>Orders</span>
                 </h1>
-                <AdminNav current="/admin/orders/" />
 
                 <div className="tab-bar">
                     {[
@@ -364,6 +362,6 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                     </span>
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

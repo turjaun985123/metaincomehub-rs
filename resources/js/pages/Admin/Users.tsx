@@ -1,8 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface ProfileItem {
     id: number;
@@ -59,13 +58,12 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
     };
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/users/">
             <Head title="Admin · Users" />
             <div className="mx-auto max-w-[900px] py-8">
                 <h1 className="adm-title">
                     Admin · <span>Users</span>
                 </h1>
-                <AdminNav current="/admin/users/" />
 
                 {selected.length > 0 && (
                     <div
@@ -136,6 +134,6 @@ export default function AdminUsers({ profiles }: { profiles: ProfileItem[] }) {
                     )}
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

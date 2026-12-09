@@ -11,7 +11,8 @@ use crate::config::services::Telegram;
 use crate::services::broadcast;
 
 /// Deliveries processed per chunk run before yielding to a fresh job.
-const CHUNK_SIZE: i64 = 100;
+/// At the engine's ~29 sends/second a 250-delivery chunk takes ~9 s.
+const CHUNK_SIZE: i64 = 250;
 /// Max chunks one job execution drives before re-dispatching itself.
 const MAX_CHUNKS_PER_RUN: u32 = 5;
 

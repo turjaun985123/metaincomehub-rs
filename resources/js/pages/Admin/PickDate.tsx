@@ -1,8 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface Props {
     session: { id: number; title: string };
@@ -51,13 +50,12 @@ export default function AdminPickDate({ session, today, mode }: Props) {
     };
 
     return (
-        <Layout>
+        <AdminLayout current="/admin/sessions/">
             <Head title="Admin · Session" />
             <div className="mx-auto max-w-[560px] py-8">
                 <h1 className="adm-title" style={{ marginBottom: '0.25rem' }}>
                     {mode === 'download' ? 'Download Submissions' : 'Process Report'} — <span>{session.title}</span>
                 </h1>
-                <AdminNav current="/admin/sessions/" />
                 <div className="adm-card">
                     <label className="mb-4 block text-sm font-semibold">
                         Target date
@@ -105,6 +103,6 @@ export default function AdminPickDate({ session, today, mode }: Props) {
                     )}
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }

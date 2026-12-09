@@ -1,25 +1,78 @@
-//! Broadcast engine (live-only feature): per-user delivery rows, chunked
-//! sending under Telegram's Bot API limits, 429 `retry_after` backoff with
-//! resume, 403 → profile marked unreachable. The queue job is a thin
-//! wrapper around `process_chunk`; all state lives in the database, so a
-//! restarted worker picks up exactly where the last one stopped.
+//! Broadcast engine (live-only feature): per-user delivery rows, parallel
+//! chunked sending under Telegram's Bot API limits, 429 `retry_after`
+//! backoff with resume, 403 → profile marked unreachable. The queue job is
+//! a thin wrapper around `process_chunk`; all state lives in the database,
+//! so a restarted worker picks up exactly where the last one stopped.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use laravel::http::client;
 use laravel::model::{create, update};
+use laravel::task;
 
 use crate::models::{Broadcast, BroadcastDelivery, TelegramProfile};
 
-/// Telegram's global Bot API throughput is ~30 messages/second; we send at
-/// most one message every 40 ms (~25/s) to stay safely under it. A
-/// broadcast sends one message per user, so the per-chat ~1/s limit never
-/// binds.
-const MIN_SEND_INTERVAL: Duration = Duration::from_millis(40);
+/// Telegram's global Bot API throughput for messages to distinct private
+/// chats is ~30 messages/second, so sends are *started* through a shared
+/// pacer at most once every 34 ms (~29/s). Up to `CONCURRENCY` sends are
+/// in flight at once, so network latency overlaps instead of serialising
+/// the run — the previous one-at-a-time loop was bound by round-trip time
+/// and effectively delivered ~3 messages/second. Broadcasts are one
+/// independent message per user, so the per-chat ~1/s limit never binds
+/// and no other artificial delay is needed.
+const SEND_INTERVAL: Duration = Duration::from_millis(34);
+/// Maximum simultaneous in-flight `sendMessage` calls within a chunk.
+const CONCURRENCY: usize = 25;
 /// Deliveries are attempted at most this many times before `failed`.
 const MAX_ATTEMPTS: i64 = 3;
 /// Inline 429 retries per delivery within one chunk before yielding.
 const MAX_RATE_LIMIT_WAITS: u32 = 3;
+
+/// Shared send pacer for one chunk: hands out send-start slots at
+/// `SEND_INTERVAL` spacing and holds a global pause that any 429 extends,
+/// so a rate limit slows the whole run instead of just one delivery.
+struct Pacer {
+    next_slot: Mutex<Instant>,
+    paused_until: Mutex<Instant>,
+}
+
+impl Pacer {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            next_slot: Mutex::new(now),
+            paused_until: Mutex::new(now),
+        }
+    }
+
+    /// Wait until this caller's send slot arrives (never before any
+    /// active 429 pause expires).
+    async fn wait_turn(&self) {
+        let slot = {
+            let mut next = self.next_slot.lock().unwrap();
+            let paused = *self.paused_until.lock().unwrap();
+            let slot = (*next).max(paused);
+            *next = slot + SEND_INTERVAL;
+            slot
+        };
+        let now = Instant::now();
+        if slot > now {
+            tokio::time::sleep(slot - now).await;
+        }
+    }
+
+    /// Pause all sends for Telegram's `retry_after` (clamped to the same
+    /// 1–60 s window the old inline wait used; a longer limit is handled
+    /// by the job re-dispatch delay instead).
+    fn pause_for(&self, retry_after: u64) {
+        let until = Instant::now() + Duration::from_secs(retry_after.clamp(1, 60));
+        let mut paused = self.paused_until.lock().unwrap();
+        if until > *paused {
+            *paused = until;
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum SendOutcome {
@@ -114,9 +167,98 @@ pub struct ChunkResult {
     pub rate_limited_for: Option<u64>,
 }
 
-/// Process up to `chunk_size` queued deliveries of one broadcast.
-/// Persists every outcome before moving on — killing the process
-/// mid-chunk loses nothing.
+/// Final state of one delivery after a chunk's send attempts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DeliveryOutcome {
+    Sent,
+    Blocked,
+    /// Failed and out of attempts.
+    FailedFinal,
+    /// Failed but attempts remain — the row stays `queued` for a later chunk.
+    RetryLater,
+    /// Kept hitting 429 past the inline wait budget — stays `queued`;
+    /// the job re-dispatches itself after `retry_after`.
+    RateLimited(u64),
+    /// Persistence failed mid-delivery — the row stays `queued` and a
+    /// later chunk retries it (same failure mode as a crash between the
+    /// Telegram send and the row update).
+    Errored,
+}
+
+/// Drive one delivery to its outcome, persisting every state change
+/// before returning. Sends go through the shared pacer; a 429 pauses the
+/// whole chunk and this delivery retries inline until its wait budget is
+/// spent, then yields with the row still `queued` (resume, not restart).
+async fn deliver_one(
+    pacer: &Pacer,
+    bot_token: &str,
+    text: &str,
+    delivery: BroadcastDelivery,
+) -> laravel::Result<DeliveryOutcome> {
+    let mut delivery = delivery;
+    let mut waits = 0;
+    loop {
+        pacer.wait_turn().await;
+        match send_one(bot_token, delivery.chat_id, text).await {
+            SendOutcome::Sent => {
+                let now: laravel::time::Timestamp = laravel::now().into();
+                update!(delivery {
+                    status: BroadcastDelivery::STATUS_SENT.to_string(),
+                    attempts: delivery.attempts + 1,
+                    sent_at: Some(now),
+                    error: String::new(),
+                })
+                .await?;
+                return Ok(DeliveryOutcome::Sent);
+            }
+            SendOutcome::Blocked(reason) => {
+                update!(delivery {
+                    status: BroadcastDelivery::STATUS_BLOCKED.to_string(),
+                    attempts: delivery.attempts + 1,
+                    error: reason.clone(),
+                })
+                .await?;
+                if let Some(mut profile) = TelegramProfile::find(delivery.telegram_profile_id).await? {
+                    update!(profile { bot_blocked: true }).await?;
+                }
+                return Ok(DeliveryOutcome::Blocked);
+            }
+            SendOutcome::RateLimited(retry_after) => {
+                pacer.pause_for(retry_after);
+                waits += 1;
+                if waits > MAX_RATE_LIMIT_WAITS {
+                    return Ok(DeliveryOutcome::RateLimited(retry_after.max(1)));
+                }
+            }
+            SendOutcome::Failed(reason) => {
+                let attempts = delivery.attempts + 1;
+                if attempts >= MAX_ATTEMPTS {
+                    update!(delivery {
+                        status: BroadcastDelivery::STATUS_FAILED.to_string(),
+                        attempts,
+                        error: reason,
+                    })
+                    .await?;
+                    return Ok(DeliveryOutcome::FailedFinal);
+                }
+                // Stays queued for the next chunk; attempts persist.
+                update!(delivery {
+                    attempts: attempts,
+                    error: reason
+                })
+                .await?;
+                return Ok(DeliveryOutcome::RetryLater);
+            }
+        }
+    }
+}
+
+/// Process up to `chunk_size` queued deliveries of one broadcast, with up
+/// to `CONCURRENCY` sends in flight paced at ~29 starts/second. Every
+/// delivery outcome is persisted by `deliver_one` before it is counted —
+/// killing the process mid-chunk loses nothing. Broadcast counters are
+/// recomputed from the delivery rows at the end of the chunk (the rows
+/// are the source of truth, so counters can never drift or race).
 pub async fn process_chunk(bot_token: &str, broadcast_id: i64, chunk_size: i64) -> laravel::Result<ChunkResult> {
     let mut broadcast = Broadcast::find(broadcast_id)
         .await?
@@ -141,99 +283,52 @@ pub async fn process_chunk(bot_token: &str, broadcast_id: i64, chunk_size: i64) 
         .get()
         .await?;
 
+    let text = broadcast.text.clone();
+    let pacer = Arc::new(Pacer::new());
+    // A delivery whose persistence fails must not cancel the others
+    // (task::map stops on the first Err), so errors fold into an outcome.
+    let outcomes = task::map(deliveries, CONCURRENCY, async |delivery| {
+        let pacer = Arc::clone(&pacer);
+        Ok::<DeliveryOutcome, laravel::Error>(
+            deliver_one(&pacer, bot_token, &text, delivery)
+                .await
+                .unwrap_or(DeliveryOutcome::Errored),
+        )
+    })
+    .await?;
+
     let mut result = ChunkResult::default();
-    let mut last_send: Option<Instant> = None;
-
-    'deliveries: for delivery in deliveries {
-        let mut delivery = delivery;
-        let mut waits = 0;
-        loop {
-            // Pace sends to stay under Telegram's global throughput cap.
-            if let Some(previous) = last_send {
-                let elapsed = previous.elapsed();
-                if elapsed < MIN_SEND_INTERVAL {
-                    tokio::time::sleep(MIN_SEND_INTERVAL - elapsed).await;
-                }
+    for outcome in outcomes {
+        match outcome {
+            DeliveryOutcome::Sent | DeliveryOutcome::Blocked | DeliveryOutcome::FailedFinal => {
+                result.processed += 1;
             }
-            last_send = Some(Instant::now());
-
-            match send_one(bot_token, delivery.chat_id, &broadcast.text).await {
-                SendOutcome::Sent => {
-                    let now: laravel::time::Timestamp = laravel::now().into();
-                    update!(delivery {
-                        status: BroadcastDelivery::STATUS_SENT.to_string(),
-                        attempts: delivery.attempts + 1,
-                        sent_at: Some(now),
-                        error: String::new(),
-                    })
-                    .await?;
-                    let sent_count = broadcast.sent_count + 1;
-                    update!(broadcast { sent_count: sent_count }).await?;
-                    result.processed += 1;
-                    break;
-                }
-                SendOutcome::Blocked(reason) => {
-                    update!(delivery {
-                        status: BroadcastDelivery::STATUS_BLOCKED.to_string(),
-                        attempts: delivery.attempts + 1,
-                        error: reason.clone(),
-                    })
-                    .await?;
-                    if let Some(mut profile) = TelegramProfile::find(delivery.telegram_profile_id).await? {
-                        update!(profile { bot_blocked: true }).await?;
-                    }
-                    let blocked_count = broadcast.blocked_count + 1;
-                    update!(broadcast {
-                        blocked_count: blocked_count
-                    })
-                    .await?;
-                    result.processed += 1;
-                    break;
-                }
-                SendOutcome::RateLimited(retry_after) => {
-                    waits += 1;
-                    if waits > MAX_RATE_LIMIT_WAITS {
-                        // Yield: the job re-dispatches itself with a delay
-                        // and this delivery stays queued (resume, not restart).
-                        result.rate_limited_for = Some(retry_after.max(1));
-                        break 'deliveries;
-                    }
-                    tokio::time::sleep(Duration::from_secs(retry_after.clamp(1, 60))).await;
-                }
-                SendOutcome::Failed(reason) => {
-                    let attempts = delivery.attempts + 1;
-                    if attempts >= MAX_ATTEMPTS {
-                        update!(delivery {
-                            status: BroadcastDelivery::STATUS_FAILED.to_string(),
-                            attempts,
-                            error: reason,
-                        })
-                        .await?;
-                        let failed_count = broadcast.failed_count + 1;
-                        update!(broadcast {
-                            failed_count: failed_count
-                        })
-                        .await?;
-                        result.processed += 1;
-                    } else {
-                        // Stays queued for the next chunk; attempts persist.
-                        update!(delivery {
-                            attempts: attempts,
-                            error: reason
-                        })
-                        .await?;
-                    }
-                    break;
-                }
+            DeliveryOutcome::RateLimited(retry_after) => {
+                let current = result.rate_limited_for.get_or_insert(retry_after);
+                *current = (*current).min(retry_after);
             }
+            DeliveryOutcome::RetryLater | DeliveryOutcome::Errored => {}
         }
     }
 
-    let remaining_count = BroadcastDelivery::query()
-        .filter(BroadcastDelivery::broadcast_id.eq(broadcast_id))
-        .filter(BroadcastDelivery::status.eq(BroadcastDelivery::STATUS_QUEUED.to_string()))
-        .count()
-        .await?;
+    // Counters are derived from the delivery rows (single source of
+    // truth) — concurrent workers never touch the broadcast row.
+    let count_by_status = |status: &'static str| {
+        BroadcastDelivery::query()
+            .filter(BroadcastDelivery::broadcast_id.eq(broadcast_id))
+            .filter(BroadcastDelivery::status.eq(status.to_string()))
+            .count()
+    };
+    let sent_count = count_by_status(BroadcastDelivery::STATUS_SENT).await?;
+    let blocked_count = count_by_status(BroadcastDelivery::STATUS_BLOCKED).await?;
+    let failed_count = count_by_status(BroadcastDelivery::STATUS_FAILED).await?;
+    let remaining_count = count_by_status(BroadcastDelivery::STATUS_QUEUED).await?;
+    update!(broadcast {
+        sent_count: sent_count,
+        blocked_count: blocked_count,
+        failed_count: failed_count,
+    })
+    .await?;
     result.remaining = remaining_count > 0;
 
     if !result.remaining && result.rate_limited_for.is_none() {

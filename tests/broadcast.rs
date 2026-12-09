@@ -153,6 +153,99 @@ async fn resume_only_touches_queued_deliveries(_app: Application) {
     assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
 }
 
+#[laravel::test]
+async fn chunk_delivers_full_audience_in_parallel(_app: Application) {
+    let user = make_user("wide@telegram.local", false).await;
+    for i in 0..60i64 {
+        make_profile(&user, 10_000 + i, false, false).await;
+    }
+    let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
+
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello everyone", Broadcast::STATUS_QUEUED)
+        .await
+        .expect("broadcast");
+    assert_eq!(created.total_count, 60);
+
+    let started = std::time::Instant::now();
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 250)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 60);
+    assert!(!result.remaining);
+    http.assert_sent_count(60);
+    // Sends start ~34 ms apart through the pacer, so a 60-user audience
+    // is fully delivered in about two seconds of send starts — the old
+    // sequential loop paid a full round trip per user on top of pacing.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "chunk took {:?}",
+        started.elapsed()
+    );
+
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(after.sent_count, 60);
+    assert_eq!(after.failed_count, 0);
+    assert_eq!(after.blocked_count, 0);
+    let sent = BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(created.id))
+        .filter(BroadcastDelivery::status.eq(BroadcastDelivery::STATUS_SENT.to_string()))
+        .count()
+        .await
+        .expect("count");
+    assert_eq!(sent, 60);
+}
+
+#[laravel::test]
+async fn rate_limit_mid_run_still_delivers_everyone(_app: Application) {
+    let user = make_user("rlwide@telegram.local", false).await;
+    for i in 0..10i64 {
+        make_profile(&user, 20_000 + i, false, false).await;
+    }
+
+    // The first three sends of the run (whichever deliveries they belong
+    // to) hit a 429; every later request succeeds. Deliveries that were
+    // rate-limited must retry after the pause and still land — nobody is
+    // dropped and the run does not restart.
+    let rate_limited = || {
+        client::response().status(429).json(json!({
+            "ok": false, "error_code": 429, "description": "Too Many Requests",
+            "parameters": { "retry_after": 0 },
+        }))
+    };
+    let http = client::fake().with(
+        "api.telegram.org/*",
+        client::sequence()
+            .push(rate_limited())
+            .push(rate_limited())
+            .push(rate_limited())
+            .when_empty(json!({ "ok": true, "result": {} })),
+    );
+
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "important", Broadcast::STATUS_QUEUED)
+        .await
+        .expect("broadcast");
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 250)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 10);
+    assert!(!result.remaining);
+    assert!(result.rate_limited_for.is_none());
+    // 10 deliveries + exactly the 3 rate-limited retries.
+    http.assert_sent_count(13);
+
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(after.sent_count, 10);
+    let queued_left = BroadcastDelivery::query()
+        .filter(BroadcastDelivery::broadcast_id.eq(created.id))
+        .filter(BroadcastDelivery::status.eq(BroadcastDelivery::STATUS_QUEUED.to_string()))
+        .count()
+        .await
+        .expect("count");
+    assert_eq!(queued_left, 0);
+}
+
 fn webhook_message(telegram_id: i64, text: &str) -> serde_json::Value {
     json!({
         "update_id": 1,

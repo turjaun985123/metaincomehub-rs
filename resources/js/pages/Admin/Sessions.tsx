@@ -1,7 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 
-import AdminNav from '../../components/AdminNav';
-import Layout from '../../components/Layout';
+import AdminLayout from '../../components/AdminLayout';
 
 interface SessionItem {
     id: number;
@@ -19,13 +18,12 @@ export default function AdminSessions({ sessions }: { sessions: SessionItem[] })
     const page = usePage();
     const flash = page.flash as { status?: string } | undefined;
     return (
-        <Layout>
+        <AdminLayout current="/admin/sessions/">
             <Head title="Admin · Sessions" />
             <div className="mx-auto max-w-[860px] py-8">
                 <h1 className="adm-title">
                     Admin · <span>Sessions</span>
                 </h1>
-                <AdminNav current="/admin/sessions/" />
                 {flash?.status && <div className="adm-success">{flash.status}</div>}
                 <div className="mb-5">
                     <Link href="/admin/sessions/new/" className="adm-btn adm-btn-accent">
@@ -99,6 +97,6 @@ export default function AdminSessions({ sessions }: { sessions: SessionItem[] })
                     {sessions.length === 0 && <p className="adm-muted">No sessions yet.</p>}
                 </div>
             </div>
-        </Layout>
+        </AdminLayout>
     );
 }
