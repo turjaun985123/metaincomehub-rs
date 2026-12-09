@@ -3804,72 +3804,148 @@ body {
     --warn: #f59e0b;
     --danger: #ef4444;
 }
-.admin-orders .tab-bar {
+/* Orders header: one card row — segmented status filter + integrated
+   search (redesigned 2026-12-09; the old underlined tab-bar read as
+   disjointed, with the search form floating loose beside it). */
+.admin-orders .orders-head {
     display: flex;
-    gap: 4px;
-    margin-bottom: 24px;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 0;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    margin-bottom: 24px;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
 }
-.admin-orders .tab-btn {
-    display: flex;
+.admin-orders .orders-segments {
+    display: inline-flex;
+    gap: 2px;
+    padding: 4px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 100px;
+}
+.admin-orders .orders-segment {
+    display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 10px 16px;
+    padding: 7px 14px;
     border: none;
-    border-radius: 10px 10px 0 0;
+    border-radius: 100px;
+    background: transparent;
+    color: var(--muted);
     font-family: 'Space Grotesk', sans-serif;
     font-size: 13px;
     font-weight: 700;
     cursor: pointer;
-    transition: all 0.2s;
-    background: transparent;
-    color: var(--muted);
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
     white-space: nowrap;
-    text-decoration: none;
+    transition: all 0.2s;
 }
-.admin-orders .tab-btn .tab-count {
+.admin-orders .orders-segment:hover {
+    color: var(--text);
+}
+.admin-orders .orders-segment.is-active {
+    background: var(--accent);
+    color: #0a0e17;
+}
+.admin-orders .orders-segment-count {
     font-size: 11px;
     font-weight: 700;
-    padding: 2px 8px;
+    padding: 1px 7px;
     border-radius: 100px;
-    background: rgba(107, 122, 153, 0.15);
+    background: rgba(107, 122, 153, 0.18);
     color: var(--muted);
 }
-.admin-orders .tab-btn:hover {
+.admin-orders .orders-segment.is-active .orders-segment-count {
+    background: rgba(10, 14, 23, 0.16);
+    color: #0a0e17;
+}
+.admin-orders .orders-search {
+    display: flex;
+    align-items: stretch;
+    flex: 1 1 280px;
+    max-width: 400px;
+}
+.admin-orders .orders-search-field {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+.admin-orders .orders-search-field > i {
+    position: absolute;
+    left: 12px;
+    font-size: 12px;
+    color: var(--muted);
+    pointer-events: none;
+}
+.admin-orders .orders-search-field input {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-right: none;
+    border-radius: 10px 0 0 10px;
     color: var(--text);
-    background: rgba(255, 255, 255, 0.03);
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.85rem;
+    padding: 0.5rem 2rem 0.5rem 2.1rem;
+    outline: none;
 }
-.admin-orders .tab-btn.active-pending {
-    color: #fbbf24;
-    border-bottom-color: #f59e0b;
+.admin-orders .orders-search-field input:focus {
+    border-color: rgba(0, 230, 138, 0.55);
 }
-.admin-orders .tab-btn.active-pending .tab-count {
-    background: rgba(245, 158, 11, 0.15);
-    color: #fbbf24;
+.admin-orders .orders-search-clear {
+    position: absolute;
+    right: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 100px;
+    background: rgba(107, 122, 153, 0.18);
+    color: var(--muted);
+    font-size: 10px;
+    cursor: pointer;
 }
-.admin-orders .tab-btn.active-approved {
-    color: var(--accent);
-    border-bottom-color: var(--accent);
-}
-.admin-orders .tab-btn.active-approved .tab-count {
-    background: var(--accent-dim);
-    color: var(--accent);
-}
-.admin-orders .tab-btn.active-cancelled {
-    color: #f87171;
-    border-bottom-color: #ef4444;
-}
-.admin-orders .tab-btn.active-cancelled .tab-count {
-    background: rgba(239, 68, 68, 0.12);
-    color: #f87171;
-}
-.admin-orders .tab-btn.active-all {
+.admin-orders .orders-search-clear:hover {
     color: var(--text);
-    border-bottom-color: var(--text);
+}
+.admin-orders .orders-search-btn {
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: #0a0e17;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.85rem;
+    font-weight: 700;
+    padding: 0 18px;
+    border-radius: 0 10px 10px 0;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+.admin-orders .orders-search-btn:hover {
+    box-shadow: 0 4px 16px rgba(0, 230, 138, 0.3);
+}
+@media (max-width: 640px) {
+    .admin-orders .orders-head {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .admin-orders .orders-segments {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border-radius: 16px;
+    }
+    .admin-orders .orders-segment {
+        justify-content: center;
+    }
+    .admin-orders .orders-search {
+        max-width: none;
+    }
 }
 
 .admin-orders .order-cards-grid {

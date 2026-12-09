@@ -68,9 +68,9 @@ pub fn routes(route: &mut Router) {
     route.post("/admin/logout/", admin_auth::logout);
 
     // Custom admin panel (is_admin-gated inside the handlers). The
-    // slash-less `/admin` canonicalizes to the dashboard URL; guests
-    // never reach it — `admin_gate` sends them to the panel login.
-    route.get("/admin", admin_auth::admin_root);
+    // router is trailing-slash-insensitive, so the dashboard route
+    // below also serves `/admin`; guests for both spellings are sent
+    // to the panel login by the `admin_gate` middleware.
     route.get("/admin/coins/", admin::coins_index);
     route.post("/admin/coins/{id}/image/", admin::coin_image_store);
     route.post("/admin/coins/{id}/image/remove/", admin::coin_image_remove);

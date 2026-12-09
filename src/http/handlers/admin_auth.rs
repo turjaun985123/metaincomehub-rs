@@ -13,13 +13,6 @@ use laravel::prelude::*;
 use crate::http::middleware::ADMIN_INTENDED;
 use crate::models::User;
 
-/// `/admin` without the trailing slash canonicalizes to the dashboard
-/// URL. Guests never get here — the `admin_gate` middleware has already
-/// sent them to the login page.
-pub async fn admin_root() -> laravel::Result<Response> {
-    Ok(Redirect::to("/admin/").into_response())
-}
-
 #[laravel::input]
 pub struct AdminLoginInput {
     pub username: Option<String>,

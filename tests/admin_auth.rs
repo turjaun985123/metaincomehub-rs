@@ -38,10 +38,12 @@ async fn guests_are_sent_to_the_panel_login_from_admin_paths(app: Application) {
 }
 
 #[laravel::test]
-async fn admin_without_trailing_slash_canonicalizes_to_the_dashboard(app: Application) {
+async fn admin_without_trailing_slash_resolves_to_the_dashboard(app: Application) {
+    // The router is trailing-slash-insensitive: /admin IS the
+    // dashboard route, no redirect needed.
     let admin = make_user("boss", "boss@telegram.local", "correct-horse", true).await;
 
-    app.get("/admin").acting_as(&admin).await.assert_redirect_to("/admin/");
+    app.get("/admin").acting_as(&admin).await.assert_ok();
     app.get("/admin/").acting_as(&admin).await.assert_ok();
 }
 
@@ -69,7 +71,7 @@ async fn non_admin_session_gets_the_panel_denial_not_the_telegram_gate(app: Appl
     let member = make_user("member", "member@telegram.local", "correct-horse", false).await;
 
     app.get("/admin/").acting_as(&member).await.assert_forbidden();
-    app.get("/admin").acting_as(&member).await.assert_redirect_to("/admin/");
+    app.get("/admin").acting_as(&member).await.assert_forbidden();
 }
 
 #[laravel::test]

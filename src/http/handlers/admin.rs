@@ -422,6 +422,16 @@ pub struct OrdersQuery {
     pub page: Option<i64>,
 }
 
+/// Per-status order counts for the segmented filter header, computed
+/// over the search-filtered set (so the active tab's count is `total`).
+#[derive(Serialize)]
+struct OrderCounts {
+    all: i64,
+    pending: i64,
+    approved: i64,
+    cancelled: i64,
+}
+
 /// Source OrderAdmin changelist: card list, status filter, search,
 /// 10 per page, newest first.
 pub async fn orders_index(user: Authenticated<User>, Query(query): Query<OrdersQuery>) -> laravel::Result<Page> {
@@ -429,11 +439,10 @@ pub async fn orders_index(user: Authenticated<User>, Query(query): Query<OrdersQ
     let page = query.page.unwrap_or(1).max(1);
     let per_page: i64 = 10;
 
-    let mut builder = crate::models::Order::query();
-    if let Some(status) = query.status.as_deref().filter(|s| !s.is_empty()) {
-        builder = builder.filter(crate::models::Order::status.eq(status.to_string()));
-    }
-    let mut all = builder.order_by(crate::models::Order::id.desc()).get().await?;
+    let mut all = crate::models::Order::query()
+        .order_by(crate::models::Order::id.desc())
+        .get()
+        .await?;
     if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let needle = q.to_lowercase();
         all.retain(|o| {
@@ -441,6 +450,16 @@ pub async fn orders_index(user: Authenticated<User>, Query(query): Query<OrdersQ
                 || o.telegram_username.to_lowercase().contains(&needle)
                 || o.sender_token.to_lowercase().contains(&needle)
         });
+    }
+    let count_status = |status: &str| all.iter().filter(|o| o.status == status).count() as i64;
+    let counts = OrderCounts {
+        all: all.len() as i64,
+        pending: count_status(crate::models::Order::STATUS_PENDING),
+        approved: count_status(crate::models::Order::STATUS_APPROVED),
+        cancelled: count_status(crate::models::Order::STATUS_CANCELLED),
+    };
+    if let Some(status) = query.status.as_deref().filter(|s| !s.is_empty()) {
+        all.retain(|o| o.status == status);
     }
     let total = all.len() as i64;
     let pages = (total + per_page - 1) / per_page.max(1);
@@ -459,6 +478,7 @@ pub async fn orders_index(user: Authenticated<User>, Query(query): Query<OrdersQ
         props! {
             orders => views,
             total,
+            counts,
             page,
             pages,
             status_filter => query.status.unwrap_or_default(),

@@ -19,9 +19,17 @@ export interface AdminOrder {
     group_send_error: string;
 }
 
+export interface OrderCounts {
+    all: number;
+    pending: number;
+    approved: number;
+    cancelled: number;
+}
+
 interface Props {
     orders: AdminOrder[];
     total: number;
+    counts: OrderCounts;
     page: number;
     pages: number;
     status_filter: string;
@@ -97,7 +105,7 @@ const EMPTY_COPY: Record<string, { icon: string; text: string }> = {
 /** Admin order cards with quick actions + bulk approve/cancel.
  * Card markup/classes are the original admin template's
  * (coins/templates/admin/coins/order/change_list.html + _order_card.html). */
-export default function AdminOrders({ orders, total, page, pages, status_filter, q }: Props) {
+export default function AdminOrders({ orders, total, counts, page, pages, status_filter, q }: Props) {
     const [selected, setSelected] = useState<number[]>([]);
     const [search, setSearch] = useState(q);
     const [busy, setBusy] = useState(false);
@@ -129,6 +137,21 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
         router.get(`/admin/orders/?${params.toString()}`);
     };
 
+    const clearSearch = () => {
+        setSearch('');
+        const params = new URLSearchParams();
+        if (status_filter) params.set('status', status_filter);
+        const qs = params.toString();
+        router.get(qs ? `/admin/orders/?${qs}` : '/admin/orders/');
+    };
+
+    const segments: { status: string; label: string; count: number }[] = [
+        { status: '', label: 'All', count: counts.all },
+        { status: 'pending', label: 'Pending', count: counts.pending },
+        { status: 'approved', label: 'Approved', count: counts.approved },
+        { status: 'cancelled', label: 'Rejected', count: counts.cancelled },
+    ];
+
     const empty = EMPTY_COPY[status_filter] ?? EMPTY_COPY[''];
 
     return (
@@ -139,44 +162,48 @@ export default function AdminOrders({ orders, total, page, pages, status_filter,
                     Admin · <span>Orders</span>
                 </h1>
 
-                <div className="tab-bar">
-                    {[
-                        ['', 'All', 'fa-list', 'active-all'],
-                        ['pending', 'Pending', 'fa-hourglass-half', 'active-pending'],
-                        ['approved', 'Approved', 'fa-check-circle', 'active-approved'],
-                        ['cancelled', 'Rejected', 'fa-circle-xmark', 'active-cancelled'],
-                    ].map(([s, label, icon, activeClass]) => (
-                        <button
-                            key={s || 'all'}
-                            type="button"
-                            onClick={() => router.get(s ? `/admin/orders/?status=${s}` : '/admin/orders/')}
-                            className={`tab-btn${status_filter === s ? ` ${activeClass}` : ''}`}
-                        >
-                            <i className={`fas ${icon}`} /> {label}
-                            {status_filter === s && <span className="tab-count">{total}</span>}
-                        </button>
-                    ))}
+                <div className="orders-head">
+                    <div className="orders-segments">
+                        {segments.map((seg) => (
+                            <button
+                                key={seg.status || 'all'}
+                                type="button"
+                                onClick={() =>
+                                    router.get(seg.status ? `/admin/orders/?status=${seg.status}` : '/admin/orders/')
+                                }
+                                className={`orders-segment${status_filter === seg.status ? ' is-active' : ''}`}
+                            >
+                                {seg.label}
+                                <span className="orders-segment-count">{seg.count}</span>
+                            </button>
+                        ))}
+                    </div>
                     <form
-                        style={{
-                            marginLeft: 'auto',
-                            display: 'flex',
-                            gap: '0.5rem',
-                            alignItems: 'center',
-                            paddingBottom: '6px',
-                        }}
+                        className="orders-search"
                         onSubmit={(e) => {
                             e.preventDefault();
                             goto(1);
                         }}
                     >
-                        <input
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Search order / user / token"
-                            className="adm-input"
-                            style={{ width: '220px', padding: '0.45rem 0.75rem', fontSize: '0.85rem' }}
-                        />
-                        <button type="submit" className="adm-btn adm-btn-accent" style={{ padding: '0.45rem 1rem' }}>
+                        <span className="orders-search-field">
+                            <i className="fas fa-search" />
+                            <input
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder="Search order / user / token"
+                            />
+                            {search && (
+                                <button
+                                    type="button"
+                                    className="orders-search-clear"
+                                    aria-label="Clear search"
+                                    onClick={clearSearch}
+                                >
+                                    <i className="fas fa-times" />
+                                </button>
+                            )}
+                        </span>
+                        <button type="submit" className="orders-search-btn">
                             Search
                         </button>
                     </form>
