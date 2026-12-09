@@ -26,7 +26,7 @@ pub const ADMIN_INTENDED: &str = "admin_intended";
 const EXEMPT: [&str; 2] = ["/admin/login/", "/admin/logout/"];
 
 #[middleware]
-pub async fn admin_gate(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+pub async fn admin_panel_gate(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path().to_string();
     let in_admin = path == "/admin" || path.starts_with("/admin/");
     if !in_admin || EXEMPT.contains(&path.as_str()) {
