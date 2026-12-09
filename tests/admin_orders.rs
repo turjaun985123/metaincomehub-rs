@@ -159,6 +159,58 @@ async fn coin_crud_with_inlines_and_toggle(app: Application) {
     assert_eq!(PriceTier::query().count().await.expect("count"), 0);
 }
 
+#[laravel::test]
+async fn coins_list_props_carry_sender_token_state(app: Application) {
+    // User order 2026-12-09: the Coins list Token toggle must show its
+    // ON/OFF state unambiguously — the list props carry each coin's
+    // require_sender_token flag (the button label is driven 1:1 by
+    // it), and a toggle is reflected in the reloaded props at once.
+    let admin = make_user("coins-props-admin@telegram.local", true).await;
+    let off = create!(Coin {
+        name: "OffCoin",
+        description: "",
+        is_active: true,
+        order: 1,
+        require_sender_token: false,
+        sender_token_label: "Coupon",
+    })
+    .await
+    .expect("off coin");
+    let _on = create!(Coin {
+        name: "OnCoin",
+        description: "",
+        is_active: true,
+        order: 2,
+        require_sender_token: true,
+        sender_token_label: "Coupon",
+    })
+    .await
+    .expect("on coin");
+
+    app.get("/admin/coins/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Coins")
+        .equals("coins.0.require_sender_token", false)
+        .equals("coins.1.require_sender_token", true);
+
+    // Toggle the OFF coin on: the reloaded props show the new state.
+    app.post(format!("/admin/coins/{}/toggle-sender-token/", off.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true, "value": true, "label": "Coupon" }));
+
+    app.get("/admin/coins/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Coins")
+        .equals("coins.0.require_sender_token", true)
+        .equals("coins.1.require_sender_token", true);
+}
+
 fn coin_form(tiers_json: &str) -> Vec<(&str, &str)> {
     vec![
         ("name", "TierCoin"),

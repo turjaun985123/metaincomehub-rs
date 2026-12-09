@@ -33,6 +33,7 @@ struct AdminCoinView {
     name: String,
     is_active: bool,
     image_url: Option<String>,
+    require_sender_token: bool,
 }
 
 /// Coin photo management: list every coin with its current photo.
@@ -46,6 +47,7 @@ pub async fn coins_index(user: Authenticated<User>) -> laravel::Result<Page> {
             name: coin.name.clone(),
             is_active: coin.is_active,
             image_url: coin.image_url(),
+            require_sender_token: coin.require_sender_token,
         })
         .collect();
     Ok(inertia::render("Admin/Coins", props! { coins }))

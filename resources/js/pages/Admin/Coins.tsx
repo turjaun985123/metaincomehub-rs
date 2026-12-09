@@ -13,6 +13,7 @@ interface AdminCoin {
     name: string;
     is_active: boolean;
     image_url: string | null;
+    require_sender_token: boolean;
 }
 
 interface Props {
@@ -26,6 +27,10 @@ export default function AdminCoins({ coins }: Props) {
     const flash = page.flash as { error?: string; status?: string } | undefined;
     const inputs = useRef<Record<number, HTMLInputElement | null>>({});
     const [busy, setBusy] = useState<number | null>(null);
+    // Sender-token toggle state per coin, seeded from props and updated
+    // from the toggle endpoint's response so the ON/OFF state the admin
+    // sees is always the saved state (2026-12-09 clarity fix).
+    const [tokenOn, setTokenOn] = useState<Record<number, boolean>>({});
 
     const upload = (coinId: number, file: File | null) => {
         if (!file) return;
@@ -59,7 +64,9 @@ export default function AdminCoins({ coins }: Props) {
                 {flash?.status && <div className="adm-success">{flash.status}</div>}
 
                 <div className="flex flex-col gap-4">
-                    {coins.map((coin) => (
+                    {coins.map((coin) => {
+                        const senderTokenRequired = tokenOn[coin.id] ?? coin.require_sender_token;
+                        return (
                         <div key={coin.id} className="adm-card flex items-center gap-4">
                             {coin.image_url ? (
                                 <img
@@ -85,6 +92,7 @@ export default function AdminCoins({ coins }: Props) {
                                 <div className="text-xs" style={{ color: 'var(--muted)' }}>
                                     {coin.is_active ? 'Active' : 'Inactive'} ·{' '}
                                     {coin.image_url ? 'Custom photo set' : 'Default icon'}
+                                    {senderTokenRequired && ' · Sender token required'}
                                 </div>
                             </div>
                             <input
@@ -111,20 +119,24 @@ export default function AdminCoins({ coins }: Props) {
                                 type="button"
                                 title="Toggle sender token requirement"
                                 onClick={async () => {
-                                    await fetch(`/admin/coins/${coin.id}/toggle-sender-token/`, {
+                                    const response = await fetch(`/admin/coins/${coin.id}/toggle-sender-token/`, {
                                         method: 'POST',
                                         credentials: 'same-origin',
                                         headers: { 'X-XSRF-TOKEN': xsrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
                                     });
+                                    const result = (await response.json()) as { ok?: boolean; value?: boolean };
+                                    if (result.ok && typeof result.value === 'boolean') {
+                                        setTokenOn((prev) => ({ ...prev, [coin.id]: result.value as boolean }));
+                                    }
                                 }}
                                 className="adm-btn"
-                                style={{
-                                    background: 'rgba(139,92,246,0.12)',
-                                    borderColor: 'rgba(139,92,246,0.35)',
-                                    color: '#a78bfa',
-                                }}
+                                style={
+                                    senderTokenRequired
+                                        ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: '#0a0e17' }
+                                        : { color: 'var(--muted)' }
+                                }
                             >
-                                Token
+                                Token: {senderTokenRequired ? 'ON' : 'OFF'}
                             </button>
                             <button
                                 type="button"
@@ -147,7 +159,8 @@ export default function AdminCoins({ coins }: Props) {
                                 </button>
                             )}
                         </div>
-                    ))}
+                        );
+                    })}
                     {coins.length === 0 && <p className="adm-muted">No coins yet.</p>}
                 </div>
             </div>

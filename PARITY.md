@@ -499,6 +499,15 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   exactly (raw 500) and priced by the calculator as K. Tests:
   `tests/admin_orders.rs` (start below 1K accepted + stored exactly +
   calculator-priced; 7dp still rejected).
+- **2026-12-09 — Coins list Token toggle shows its state** (UX
+  clarity fix, user order): the per-coin toggle for
+  `require_sender_token` rendered identically ON and OFF, so an admin
+  could not tell whether a toggle had saved. The button is now
+  labelled "Token: ON" (mint-filled, matching the Orders segment
+  active style) / "Token: OFF" (muted outline), the list props carry
+  `require_sender_token` per coin, the state updates from the toggle
+  response immediately, and the row meta line adds "Sender token
+  required" while ON. Toggle endpoint and behaviour unchanged.
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the
