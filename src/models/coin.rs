@@ -16,6 +16,12 @@ pub struct Coin {
     pub require_sender_token: bool,
     #[default]
     pub sender_token_label: String,
+    /// Hide coin (user order 2026-12-09): hidden coins are excluded
+    /// from every public surface (they behave like inactive coins
+    /// there) and move to the admin list's "Hidden coins" section.
+    /// Independent of `is_active`.
+    #[default]
+    pub is_hidden: bool,
     /// Legacy local-disk photo path (interim implementation, superseded
     /// by `image_file_id`). Kept as a fallback for the one pre-existing
     /// local upload. `None` → the fa-coins icon is shown.

@@ -116,10 +116,15 @@ async fn coin_views(coins: &[Coin]) -> laravel::Result<Vec<CoinView>> {
     Ok(views)
 }
 
+/// The coin as the public site may see it: active and not hidden.
+/// Hidden coins (user order 2026-12-09) behave exactly like inactive
+/// ones on every public surface — detail, calculate and ordering all
+/// resolve through here.
 async fn active_coin(id: i64) -> laravel::Result<Coin> {
     Coin::query()
         .filter(Coin::id.eq(id))
         .filter(Coin::is_active.eq(true))
+        .filter(Coin::is_hidden.eq(false))
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))
@@ -141,6 +146,7 @@ async fn tier_for(coin_id: i64, amount: i64) -> laravel::Result<Option<PriceTier
 pub async fn index(_user: Authenticated<User>) -> laravel::Result<Page> {
     let coins = Coin::query()
         .filter(Coin::is_active.eq(true))
+        .filter(Coin::is_hidden.eq(false))
         .order_by(Coin::order.asc())
         .get()
         .await?;

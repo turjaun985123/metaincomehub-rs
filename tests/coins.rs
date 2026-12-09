@@ -65,6 +65,69 @@ async fn coins_home_renders_for_users(app: Application) {
 }
 
 #[laravel::test]
+async fn hidden_coin_is_excluded_from_public_surfaces(app: Application) {
+    // User order 2026-12-09: a hidden coin behaves exactly like an
+    // inactive one in public — absent from the home list, its detail
+    // page 404s and price calculation finds no coin.
+    let user = make_user(&app).await;
+    let (visible, _tier) = make_coin_with_tier().await;
+    let hidden = create!(Coin {
+        name: "HiddenCoin",
+        description: "test coin",
+        is_active: true,
+        order: 0,
+        is_hidden: true,
+    })
+    .await
+    .expect("hidden coin");
+    create!(PriceTier {
+        coin_id: hidden.id,
+        min_amount: laravel::numeric::Decimal::from(1000),
+        max_amount: laravel::numeric::Decimal::from(10000),
+        price_per_k: "50.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
+    })
+    .await
+    .expect("hidden tier");
+
+    // Home list: only the visible coin, even though the hidden one
+    // sorts first by display order.
+    app.get("/coins/")
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_inertia()
+        .component("Coins/Home")
+        .equals("coins.0.name", "PopCoin")
+        .missing("coins.1");
+
+    // Detail for the hidden coin 404s, like an inactive coin.
+    app.get(format!("/coins/{}/", hidden.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_not_found();
+
+    // Price calculation finds no coin for the hidden one.
+    app.get(format!("/coins/api/calculate/?coin_id={}&amount=5000", hidden.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": "No Coin matches the given query." }));
+
+    // The visible coin is unaffected.
+    app.get(format!("/coins/{}/", visible.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .await
+        .assert_ok();
+}
+
+#[laravel::test]
 async fn calculate_price_uses_the_matching_tier(app: Application) {
     let user = make_user(&app).await;
     let (coin, _tier) = make_coin_with_tier().await;

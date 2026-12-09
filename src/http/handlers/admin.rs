@@ -34,23 +34,26 @@ struct AdminCoinView {
     is_active: bool,
     image_url: Option<String>,
     require_sender_token: bool,
+    is_hidden: bool,
 }
 
 /// Coin photo management: list every coin with its current photo.
+/// Hidden coins (user order 2026-12-09) are split into their own
+/// `hidden_coins` prop so the page renders them in a separate section.
 pub async fn coins_index(user: Authenticated<User>) -> laravel::Result<Page> {
     require_admin(&user)?;
-    let coins = Coin::query().order_by(Coin::order.asc()).get().await?;
-    let coins: Vec<AdminCoinView> = coins
-        .iter()
-        .map(|coin| AdminCoinView {
-            id: coin.id,
-            name: coin.name.clone(),
-            is_active: coin.is_active,
-            image_url: coin.image_url(),
-            require_sender_token: coin.require_sender_token,
-        })
-        .collect();
-    Ok(inertia::render("Admin/Coins", props! { coins }))
+    let all = Coin::query().order_by(Coin::order.asc()).get().await?;
+    let view = |coin: &Coin| AdminCoinView {
+        id: coin.id,
+        name: coin.name.clone(),
+        is_active: coin.is_active,
+        image_url: coin.image_url(),
+        require_sender_token: coin.require_sender_token,
+        is_hidden: coin.is_hidden,
+    };
+    let coins: Vec<AdminCoinView> = all.iter().filter(|coin| !coin.is_hidden).map(view).collect();
+    let hidden_coins: Vec<AdminCoinView> = all.iter().filter(|coin| coin.is_hidden).map(view).collect();
+    Ok(inertia::render("Admin/Coins", props! { coins, hidden_coins }))
 }
 
 #[laravel::input]
@@ -947,6 +950,21 @@ pub async fn coin_toggle_sender_token(user: Authenticated<User>, Params(id): Par
     })
     .await?;
     Ok(admin_json(200, json!({ "ok": true, "value": value, "label": label })))
+}
+
+/// Hide coin toggle (user order 2026-12-09), mirroring the
+/// toggle-sender-token AJAX pattern: POST → {ok, value}. A hidden coin
+/// leaves the public site entirely (like an inactive coin) and moves
+/// to the admin list's "Hidden coins" section until unhidden.
+pub async fn coin_toggle_hidden(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    require_admin(&user)?;
+    let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+    let value = !coin.is_hidden;
+    update!(coin {
+        is_hidden: value,
+    })
+    .await?;
+    Ok(admin_json(200, json!({ "ok": true, "value": value })))
 }
 
 /// Source CoinAdmin bulk actions: delete every approved (or cancelled)

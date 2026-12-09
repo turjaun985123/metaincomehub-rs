@@ -211,6 +211,86 @@ async fn coins_list_props_carry_sender_token_state(app: Application) {
         .equals("coins.1.require_sender_token", true);
 }
 
+#[laravel::test]
+async fn coin_hide_toggle_moves_coin_between_list_sections(app: Application) {
+    // User order 2026-12-09: a Hide toggle on the Coins list, working
+    // exactly like the Token toggle; hidden coins leave the main list
+    // props and appear under `hidden_coins` until unhidden.
+    let admin = make_user("coins-hide-admin@telegram.local", true).await;
+    let coin = create!(Coin {
+        name: "HideCoin",
+        description: "",
+        is_active: true,
+        order: 1,
+    })
+    .await
+    .expect("coin");
+    let _other = create!(Coin {
+        name: "StayCoin",
+        description: "",
+        is_active: true,
+        order: 2,
+    })
+    .await
+    .expect("other coin");
+    assert!(!coin.is_hidden);
+
+    // Visible at first: both coins are in the main `coins` props.
+    app.get("/admin/coins/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Coins")
+        .has("hidden_coins")
+        .equals("coins.0.name", "HideCoin")
+        .equals("coins.0.is_hidden", false)
+        .equals("coins.1.name", "StayCoin");
+
+    // Hide it: the endpoint flips + persists, props move the coin.
+    app.post(format!("/admin/coins/{}/toggle-hidden/", coin.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true, "value": true }));
+    let stored = Coin::find(coin.id).await.expect("query").expect("coin");
+    assert!(stored.is_hidden);
+
+    app.get("/admin/coins/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Coins")
+        .equals("coins.0.name", "StayCoin")
+        .missing("coins.1")
+        .equals("hidden_coins.0.name", "HideCoin")
+        .equals("hidden_coins.0.is_hidden", true);
+
+    // Unhide restores it to the main list.
+    app.post(format!("/admin/coins/{}/toggle-hidden/", coin.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true, "value": false }));
+    let stored = Coin::find(coin.id).await.expect("query").expect("coin");
+    assert!(!stored.is_hidden);
+
+    app.get("/admin/coins/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Admin/Coins")
+        .equals("coins.0.name", "HideCoin")
+        .equals("coins.1.name", "StayCoin")
+        .missing("hidden_coins.0");
+
+    // The toggle is admin-only, like every coin action.
+    let plain = make_user("coins-hide-plain@telegram.local", false).await;
+    app.post(format!("/admin/coins/{}/toggle-hidden/", coin.id))
+        .acting_as(&plain)
+        .await
+        .assert_forbidden();
+}
+
 fn coin_form(tiers_json: &str) -> Vec<(&str, &str)> {
     vec![
         ("name", "TierCoin"),

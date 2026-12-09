@@ -522,6 +522,27 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   behaviour unchanged (existing delete/image-remove tests cover
   them); the modal is client-side and is verified in the built
   bundle + live click-through (Cancel leaves coin and photo intact).
+- **2026-12-09 — Hide coin toggle + Hidden coins section** (new
+  feature, user order: "Hide button + Hidden coins alada section-e
+  (unhide kora jabe)" — working exactly like the Token ON/OFF
+  toggle): coins gain an `is_hidden` flag (migration 000013, default
+  false, both drivers). The admin Coins list carries a "Hide: ON"
+  (mint-filled) / "Hide: OFF" (muted outline) toggle per coin on the
+  same POST-toggle pattern as the sender-token toggle
+  (`/admin/coins/{id}/toggle-hidden/` → `{ok, value}`); hiding moves
+  the coin out of the main list into a separate "Hidden coins"
+  section on the same page (rendered only while a hidden coin
+  exists), where the same toggle unhides it. All row actions (Edit,
+  Delete coin, Token, photo) work in both sections. Publicly a
+  hidden coin behaves exactly like an inactive one: the home list
+  filters it out and detail / calculate / order resolve through the
+  same `active_coin` lookup, so they 404 / "No Coin matches" as for
+  inactive coins. `is_hidden` is independent of `is_active` (whose
+  semantics are unchanged), and existing orders of a later-hidden
+  coin stay untouched. Tests: `tests/admin_orders.rs` (toggle flips
+  + persists, props split between `coins` / `hidden_coins`, unhide
+  restores, non-admin forbidden) and `tests/coins.rs` (home list
+  excludes, detail 404s, calculate finds no coin).
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the

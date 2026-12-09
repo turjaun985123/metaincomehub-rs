@@ -113,6 +113,7 @@ pub fn routes(route: &mut Router) {
         "/admin/coins/{id}/toggle-sender-token/",
         admin::coin_toggle_sender_token,
     );
+    route.post("/admin/coins/{id}/toggle-hidden/", admin::coin_toggle_hidden);
     route.post("/admin/coins/delete-orders/", admin::coins_delete_orders);
     route.get("/admin/sessions/", admin_instagram::sessions_index);
     route.post("/admin/sessions/{id}/toggle/", admin_instagram::session_toggle);
