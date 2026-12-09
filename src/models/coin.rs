@@ -110,6 +110,9 @@ pub struct Order {
     #[default]
     pub screenshot_url: String,
     pub screenshot_hash: Option<String>,
+    /// Workstream K: the Telegram error from the last failed group
+    /// send for this order (empty = sent fine or not attempted).
+    pub group_send_error: Option<String>,
     #[default]
     pub status: String,
     pub created_at: Timestamp,

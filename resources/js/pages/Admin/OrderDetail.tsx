@@ -82,6 +82,14 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
                         </div>
                     )}
 
+                    {order.group_send_error && (
+                        <div className="adm-error" style={{ margin: '0.75rem 1rem 0' }}>
+                            <i className="fas fa-triangle-exclamation" /> Telegram group send failed:{' '}
+                            {order.group_send_error}. The screenshot was not delivered to the admin group (the order
+                            itself is saved). This usually means the bot is not a member of the group.
+                        </div>
+                    )}
+
                     <div className="order-card-body">
                         <div className="order-row">
                             <span className="order-row-label">Telegram</span>

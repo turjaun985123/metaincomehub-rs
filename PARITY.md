@@ -279,6 +279,51 @@ live-only features surface, they get added to this list the same way.
   `coins/` at `/storage/coins/…`), which is kept only as a fallback for
   the one pre-existing local upload. Tests: `tests/coin_image.rs` (8).
 
+## Main rule: Telegram file_id storage (user order 2026-12-09 — workstream K)
+
+**"kono prokar upload server e hobe na — sob kichui hobe telegram e,
+file id diye sob jaygay bebohar hobe"**: NO upload is stored on the
+server anywhere; everything goes through Telegram and the returned
+`file_id` is used in every place (rendered via the token-safe media
+proxies: `getFile` → stream bytes; the bot token is never exposed).
+
+Upload audit (every upload point in the app, verified 2026-12-09):
+
+| Upload point | Destination | Stored | Rendered via |
+| --- | --- | --- | --- |
+| Coin photo (admin) | Telegram Group 1 (`TELEGRAM_GROUP_CHAT_ID`) | `coins.image_file_id` | `/media/coins/{id}` proxy |
+| Order payment screenshot (user) | Telegram Group 1 | `orders.screenshot_telegram_file_id` | `/coins/order/{order_id}/screenshot/` proxy |
+| Broadcast photo (admin) | Telegram Group 1 | `broadcasts.photo_file_id` | `/media/broadcasts/{id}` proxy |
+| Instagram submission Excel (user) | parsed in memory; rows stored in DB; a workbook generated from the rows is forwarded to Group 2 (`TELEGRAM_GROUP_CHAT_ID2`) via `sendDocument` | DB rows only — the uploaded file itself is never persisted | n/a (data, not a file) |
+| Admin process-report OK list (.txt/.xlsx) | parsed in memory only | nothing stored | n/a |
+| Work-method thumbnail | admin pastes an existing Telegram `file_id` | `work_methods.thumbnail_telegram_file_id` | `/all-links/work-methods/{id}/thumbnail/` proxy |
+| Home buttons / links / socials | no file uploads exist (URL text fields only) | — | — |
+
+The only local-disk remnants are legacy: `coins.image_path` (one
+pre-rule upload; kept as a rendering fallback until the coin's photo
+is re-uploaded through Telegram, at which point the local file is
+deleted) and the framework's own build/static assets. No new upload
+path may write user files to disk.
+
+**No silent Telegram failures (workstream K)**: `bot_api` and both
+`sendPhoto` helpers now log every Telegram failure with
+`tracing::error!` (method/status/error body — never the token) before
+returning their failure value. The order flow records the outcome on
+the order itself: the send is awaited inline at order creation (a
+retried queue job cannot hold the screenshot bytes without persisting
+them on the server, which this rule forbids; the source's background
+thread and this port's original fire-and-forget spawn both lost
+failures silently — e.g. live order #1, whose group send failed
+because the configured bot is not a member of Group 1 and nothing
+anywhere said so). On failure the order still stands (money flow
+never breaks), `orders.screenshot_hash` is retained, and
+`orders.group_send_error` (migration 000009) holds the Telegram error
+description, shown as a warning on the admin order detail page. On
+success the `file_id` is saved and the error cleared. Tests:
+`tests/coins.rs` — a stubbed 403 leaves the order created with an
+empty file_id and the description recorded; a stubbed success saves
+the file_id with no error.
+
 ## Gate & access rules (user order 2026-12-09 — "without telegram every page
 will show required telegram, and for admin panel no need telegram requirement")
 

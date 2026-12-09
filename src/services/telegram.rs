@@ -228,15 +228,21 @@ pub async fn bot_api(
     }
     let url = format!("https://api.telegram.org/bot{bot_token}/{method}");
     let response = client::post(&url).json(payload).await?;
-    if !response.successful() {
-        return Ok(None);
-    }
-    let body: serde_json::Value = response.json()?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().unwrap_or(serde_json::Value::Null);
     if body["ok"].as_bool() == Some(true) {
-        Ok(Some(body["result"].clone()))
-    } else {
-        Ok(None)
+        return Ok(Some(body["result"].clone()));
     }
+    // Workstream K (user's main rule): Telegram failures must NEVER be
+    // silent — log the API error body (method + status + description;
+    // the bot token is never logged) before the caller sees `None`.
+    tracing::error!(
+        method,
+        status = status.as_u16(),
+        error = %body,
+        "telegram bot api call failed"
+    );
+    Ok(None)
 }
 
 pub async fn send_message(
@@ -388,11 +394,16 @@ pub async fn send_photo(
             client::Attachment::from_data(bytes, file_name.to_string()).mime(mime),
         )
         .await?;
-    if !response.successful() {
-        return Ok(None);
-    }
-    let body: serde_json::Value = response.json()?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().unwrap_or(serde_json::Value::Null);
     if body["ok"].as_bool() != Some(true) {
+        // Workstream K: never silent — the caller still gets `None`,
+        // but the Telegram error is in the logs with its description.
+        tracing::error!(
+            status = status.as_u16(),
+            error = %body,
+            "telegram sendPhoto (file_id upload) failed"
+        );
         return Ok(None);
     }
     Ok(body["result"]["photo"]
@@ -795,8 +806,17 @@ pub async fn send_order_status_notification(
 
 const TELEGRAM_PHOTO_SIZE_LIMIT: usize = 10 * 1024 * 1024;
 
+/// Outcome of one Telegram photo send (workstream K): the stored
+/// `file_id` on success, or the failure reason — Telegram failures are
+/// data now, never a silent `None`.
+pub enum PhotoSendOutcome {
+    Sent(String),
+    Failed(String),
+}
+
 /// Send a photo with caption + keyboard in one call (source
-/// `_send_photo_then_message`). Returns the largest photo's file_id.
+/// `_send_photo_then_message`). Returns the largest photo's file_id,
+/// or the Telegram error description on failure (also logged).
 pub async fn send_photo_message(
     bot_token: &str,
     chat_id: &str,
@@ -805,9 +825,9 @@ pub async fn send_photo_message(
     content_type: &str,
     caption: &str,
     keyboard: &serde_json::Value,
-) -> laravel::Result<Option<String>> {
+) -> laravel::Result<PhotoSendOutcome> {
     if bot_token.is_empty() {
-        return Ok(None);
+        return Ok(PhotoSendOutcome::Failed("bot token not configured".to_string()));
     }
     let url = format!("https://api.telegram.org/bot{bot_token}/sendPhoto");
     let response = client::post(&url)
@@ -822,15 +842,29 @@ pub async fn send_photo_message(
             ("reply_markup", keyboard.to_string()),
         ])
         .await?;
-    if !response.successful() {
-        return Ok(None);
+    let status = response.status();
+    let body: serde_json::Value = response.json().unwrap_or(serde_json::Value::Null);
+    if body["ok"].as_bool() != Some(true) {
+        let description = body["description"]
+            .as_str()
+            .unwrap_or("unknown telegram error")
+            .to_string();
+        tracing::error!(
+            status = status.as_u16(),
+            error = %body,
+            "telegram sendPhoto failed"
+        );
+        return Ok(PhotoSendOutcome::Failed(description));
     }
-    let body: serde_json::Value = response.json()?;
     let photos = body["result"]["photo"].as_array();
-    Ok(photos
+    match photos
         .and_then(|p| p.last())
         .and_then(|p| p["file_id"].as_str())
-        .map(str::to_string))
+        .map(str::to_string)
+    {
+        Some(file_id) => Ok(PhotoSendOutcome::Sent(file_id)),
+        None => Ok(PhotoSendOutcome::Failed("telegram returned no photo sizes".to_string())),
+    }
 }
 
 /// Text fallback used when the photo cannot be sent (source
@@ -862,20 +896,25 @@ async fn send_text_fallback(
 }
 
 /// Source `send_order_to_group`: photo+caption to the admin group, with a
-/// styled text fallback. Returns the stored file_id on success.
+/// styled text fallback. Workstream K: the outcome is explicit — the
+/// stored file_id on success, or the failure reason (never silent).
 pub async fn send_order_to_group(
     bot_token: &str,
     group_chat_id: &str,
     parts: &OrderMessageParts,
     screenshot: (Vec<u8>, String, String), // (bytes, file name, content type)
-) -> laravel::Result<Option<String>> {
+) -> laravel::Result<PhotoSendOutcome> {
     if bot_token.is_empty() || group_chat_id.is_empty() {
-        return Ok(None);
+        return Ok(PhotoSendOutcome::Failed(
+            "Telegram bot/group is not configured".to_string(),
+        ));
     }
     let (bytes, file_name, content_type) = screenshot;
     if bytes.len() > TELEGRAM_PHOTO_SIZE_LIMIT {
         send_text_fallback(bot_token, group_chat_id, parts, "Image exceeds 10 MB limit").await?;
-        return Ok(None);
+        return Ok(PhotoSendOutcome::Failed(
+            "screenshot exceeds Telegram's 10 MB photo limit (text fallback sent)".to_string(),
+        ));
     }
     let caption = build_order_message(parts);
     let keyboard = build_keyboard(&parts.order_id, None);
@@ -890,10 +929,10 @@ pub async fn send_order_to_group(
     )
     .await?
     {
-        Some(file_id) => Ok(Some(file_id)),
-        None => {
+        PhotoSendOutcome::Sent(file_id) => Ok(PhotoSendOutcome::Sent(file_id)),
+        PhotoSendOutcome::Failed(reason) => {
             send_text_fallback(bot_token, group_chat_id, parts, "Photo upload failed").await?;
-            Ok(None)
+            Ok(PhotoSendOutcome::Failed(reason))
         }
     }
 }

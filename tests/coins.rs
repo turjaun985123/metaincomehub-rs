@@ -1,8 +1,9 @@
+use laravel::http::client::{self, Attachment, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
 use app::http::handlers::coins::{mask_number, mask_username};
-use app::models::{Coin, PriceTier, TelegramProfile, User};
+use app::models::{Coin, Order, PriceTier, TelegramProfile, User};
 
 async fn make_user(app: &Application) -> User {
     let _ = app;
@@ -136,4 +137,88 @@ fn masking_matches_source() {
     assert_eq!(mask_username("a"), "a");
     assert_eq!(mask_number("01712345678"), "********678");
     assert_eq!(mask_number("123"), "***");
+}
+
+// ── Workstream K: order screenshot group-send outcomes are recorded ───
+
+fn app_with_telegram() -> Application {
+    app::testing::configure()
+        .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
+        .with_env("TELEGRAM_GROUP_CHAT_ID", "-1001234567890")
+        .create()
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn order_screenshot_group_failure_is_recorded_not_silent(app: Application) {
+    let _http = client::fake().with("api.telegram.org/*", |_request: &Request| {
+        client::response().status(403).json(json!({
+            "ok": false, "error_code": 403,
+            "description": "Forbidden: bot is not a member of the group chat",
+        }))
+    });
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+
+    app.post(format!("/coins/{}/order/submit/", coin.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .form([
+            ("telegram_username", "@buyer"),
+            ("coin_amount", "5"),
+            ("total_amount", "250.00"),
+        ])
+        .attach("screenshot", Attachment::fake_image("shot.png", 96, 96))
+        .await
+        .assert_redirect();
+
+    // The order exists (money flow never breaks) but the failure is
+    // visible: no file_id, and the Telegram error is stored on the row.
+    let order = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(order.screenshot_telegram_file_id, "");
+    assert!(
+        order
+            .group_send_error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("not a member"),
+        "group_send_error was: {:?}",
+        order.group_send_error
+    );
+    assert!(order.screenshot_hash.is_some());
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn order_screenshot_group_success_saves_file_id(app: Application) {
+    let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        if request.url().contains("sendPhoto") {
+            client::response().json(json!({
+                "ok": true,
+                "result": { "message_id": 9, "photo": [
+                    { "file_id": "ORDER_SHOT_ID", "width": 800, "height": 800 }
+                ] }
+            }))
+        } else {
+            client::response().json(json!({ "ok": true, "result": {} }))
+        }
+    });
+    let user = make_user(&app).await;
+    let (coin, _tier) = make_coin_with_tier().await;
+
+    app.post(format!("/coins/{}/order/submit/", coin.id))
+        .acting_as(&user)
+        .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+        .cookie("tg_web_check", "gate-token")
+        .form([
+            ("telegram_username", "@buyer"),
+            ("coin_amount", "5"),
+            ("total_amount", "250.00"),
+        ])
+        .attach("screenshot", Attachment::fake_image("shot.png", 96, 96))
+        .await
+        .assert_redirect();
+
+    let order = Order::query().first().await.expect("query").expect("order");
+    assert_eq!(order.screenshot_telegram_file_id, "ORDER_SHOT_ID");
+    assert!(order.group_send_error.is_none());
 }

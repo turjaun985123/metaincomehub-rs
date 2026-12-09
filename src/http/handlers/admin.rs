@@ -383,6 +383,8 @@ struct AdminOrderView {
     status: String,
     created_at: String,
     has_screenshot: bool,
+    /// Workstream K: Telegram error from a failed group send ("" = ok).
+    group_send_error: String,
 }
 
 async fn order_view(order: &crate::models::Order) -> AdminOrderView {
@@ -409,6 +411,7 @@ async fn order_view(order: &crate::models::Order) -> AdminOrderView {
         status: order.status.clone(),
         created_at: crate::services::telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
         has_screenshot: !order.screenshot_telegram_file_id.is_empty() || !order.screenshot_url.is_empty(),
+        group_send_error: order.group_send_error.clone().unwrap_or_default(),
     }
 }
 

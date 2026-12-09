@@ -16,6 +16,7 @@ export interface AdminOrder {
     status: string;
     created_at: string;
     has_screenshot: boolean;
+    group_send_error: string;
 }
 
 interface Props {

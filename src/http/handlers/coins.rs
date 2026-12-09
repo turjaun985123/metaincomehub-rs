@@ -407,8 +407,16 @@ pub async fn submit_order(
     }
 
     // Telegram group notification — only when a screenshot was uploaded
-    // (source behaviour). Bytes were read in-request; the spawned task does
-    // network I/O + the file_id save, like the source's background thread.
+    // (source behaviour). Workstream K: the send is awaited inline and
+    // its outcome is ALWAYS recorded — the file_id on success, or the
+    // Telegram error in `group_send_error` + an error log on failure.
+    // (The source used a background thread and this port originally a
+    // fire-and-forget spawn; both lost failures silently — e.g. live
+    // order #1, whose screenshot never reached the group. A retried
+    // queue job cannot hold the screenshot bytes without persisting
+    // them on the server, which the user's main rule forbids, so the
+    // deterministic inline send is the honest design.) The order itself
+    // is already created and is never rolled back by a Telegram failure.
     if let Some((bytes, file_name, content_type)) = screenshot {
         let parts = OrderMessageParts {
             order_id: order.order_id.clone(),
@@ -425,19 +433,41 @@ pub async fn submit_order(
         };
         let bot_token = telegram_config.bot_token().to_string();
         let group_chat_id = telegram_config.group_chat_id.clone().unwrap_or_default();
-        let order_pk = order.id;
-        laravel::task::spawn(async move {
-            if let Ok(Some(file_id)) =
-                telegram::send_order_to_group(&bot_token, &group_chat_id, &parts, (bytes, file_name, content_type))
-                    .await
-                && let Ok(Some(mut stored)) = Order::find(order_pk).await
-            {
-                let _ = laravel::model::update!(stored {
-                    screenshot_telegram_file_id: file_id,
-                })
-                .await;
+        let outcome =
+            telegram::send_order_to_group(&bot_token, &group_chat_id, &parts, (bytes, file_name, content_type)).await;
+        if let Ok(Some(mut stored)) = Order::find(order.id).await {
+            match outcome {
+                Ok(telegram::PhotoSendOutcome::Sent(file_id)) => {
+                    let _ = laravel::model::update!(stored {
+                        screenshot_telegram_file_id: file_id,
+                        group_send_error: None::<String>,
+                    })
+                    .await;
+                }
+                Ok(telegram::PhotoSendOutcome::Failed(reason)) => {
+                    tracing::error!(
+                        order_id = %stored.order_id,
+                        error = %reason,
+                        "order group send failed — screenshot not delivered to Telegram group"
+                    );
+                    let _ = laravel::model::update!(stored {
+                        group_send_error: Some(reason),
+                    })
+                    .await;
+                }
+                Err(error) => {
+                    tracing::error!(
+                        order_id = %stored.order_id,
+                        %error,
+                        "order group send errored"
+                    );
+                    let _ = laravel::model::update!(stored {
+                        group_send_error: Some(error.to_string()),
+                    })
+                    .await;
+                }
             }
-        });
+        }
     }
 
     Ok(Redirect::to(format!("/coins/order/{}/success/", order.order_id)).into_response())
