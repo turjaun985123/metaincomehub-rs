@@ -366,7 +366,7 @@ export default function AdminCoins({ coins, hidden_coins }: Props) {
                             Hidden coins do not appear on the public site and cannot be ordered. Turn Hide off to bring
                             a coin back.
                         </p>
-                        <div className="flex flex-col gap-4">{hiddenCoins.map(renderCoinRow)}</div>
+                        <div className="flex flex-col gap-4">{hiddenCoins.map((coin) => renderCoinRow(coin))}</div>
                     </>
                 )}
             </div>
