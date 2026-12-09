@@ -2,6 +2,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
 import AdminLayout from '../../components/AdminLayout';
+import ConfirmModal from '../../components/ConfirmModal';
 
 function xsrfToken(): string {
     const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
@@ -31,6 +32,9 @@ export default function AdminCoins({ coins }: Props) {
     // from the toggle endpoint's response so the ON/OFF state the admin
     // sees is always the saved state (2026-12-09 clarity fix).
     const [tokenOn, setTokenOn] = useState<Record<number, boolean>>({});
+    // Destructive actions (delete coin / remove photo) ask first via
+    // ConfirmModal; nothing is posted until the admin confirms.
+    const [pending, setPending] = useState<{ kind: 'delete' | 'photo'; coin: AdminCoin } | null>(null);
 
     const upload = (coinId: number, file: File | null) => {
         if (!file) return;
@@ -147,22 +151,18 @@ export default function AdminCoins({ coins }: Props) {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        if (window.confirm(`Delete coin "${coin.name}" and its orders?`)) {
-                                            router.post(`/admin/coins/${coin.id}/delete/`);
-                                        }
-                                    }}
+                                    onClick={() => setPending({ kind: 'delete', coin })}
                                     className="adm-btn adm-btn-danger"
                                 >
-                                    <i className="fas fa-trash" />
+                                    <i className="fas fa-trash" /> Delete coin
                                 </button>
                                 {coin.image_url && (
                                     <button
                                         type="button"
-                                        onClick={() => router.post(`/admin/coins/${coin.id}/image/remove/`)}
+                                        onClick={() => setPending({ kind: 'photo', coin })}
                                         className="adm-btn adm-btn-danger"
                                     >
-                                        Remove
+                                        <i className="fas fa-image" /> Remove photo
                                     </button>
                                 )}
                             </div>
@@ -171,6 +171,25 @@ export default function AdminCoins({ coins }: Props) {
                     {coins.length === 0 && <p className="adm-muted">No coins yet.</p>}
                 </div>
             </div>
+            <ConfirmModal
+                open={pending !== null}
+                message={
+                    pending?.kind === 'delete'
+                        ? `Delete coin "${pending.coin.name}" and its orders? This cannot be undone.`
+                        : `Remove the photo for coin "${pending?.coin.name}"?`
+                }
+                confirmLabel={pending?.kind === 'delete' ? 'Delete coin' : 'Remove photo'}
+                onCancel={() => setPending(null)}
+                onConfirm={() => {
+                    if (!pending) return;
+                    if (pending.kind === 'delete') {
+                        router.post(`/admin/coins/${pending.coin.id}/delete/`);
+                    } else {
+                        router.post(`/admin/coins/${pending.coin.id}/image/remove/`);
+                    }
+                    setPending(null);
+                }}
+            />
         </AdminLayout>
     );
 }

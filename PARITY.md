@@ -508,6 +508,20 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   `require_sender_token` per coin, the state updates from the toggle
   response immediately, and the row meta line adds "Sender token
   required" while ON. Toggle endpoint and behaviour unchanged.
+- **2026-12-09 — Coins list destructive buttons clarified + confirmed**
+  (user report: "remove and delete icon why both of them there…
+  clarify this and pop up for verify"): the row carried a bare
+  trash-icon button (delete the coin, behind a plain
+  `window.confirm`) next to a "Remove" button (remove the coin's
+  photo, no confirmation at all) — indistinguishable. Both now carry
+  text labels ("Delete coin" / "Remove photo") and both open an
+  in-app styled confirmation modal (`ConfirmModal`, admin theme)
+  naming the coin ("Delete coin "X" and its orders? This cannot be
+  undone." / "Remove the photo for coin "X"?"); nothing is posted
+  until the admin confirms, Cancel sends nothing. Endpoints and
+  behaviour unchanged (existing delete/image-remove tests cover
+  them); the modal is client-side and is verified in the built
+  bundle + live click-through (Cancel leaves coin and photo intact).
 - **2026-12-09 — Telegram-based forgotten password for the web admin
   panel, the user's own design** (user order: "Telegram diye
   forgot-password feature banao", then the user's revised design the
