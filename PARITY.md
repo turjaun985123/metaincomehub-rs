@@ -260,6 +260,24 @@ marked `#[auth::page(login)]` — `require_telegram` keeps that mark so
 guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
 `tests/gate_matrix.rs` (7) cover the matrix rows 1, 2, 3, 5, 6, 7, 8, 10.
 
+## User-ordered deviations from the source
+
+- **2026-12-09 — `/start` registers the sender's profile** (user order:
+  "/start dilei profile save koro"). The source's webhook answered `/start`
+  with only the welcome message; profiles were created solely by WebApp
+  (tg-login) auth, so the broadcast audience never included people who had
+  merely started the bot. Now a private-chat `/start` (payload form
+  `/start <ref>` included) upserts the sender's `TelegramProfile` from the
+  update's `from` fields via the same `get_or_create_telegram_user` used by
+  tg-login (same `tg_<id>@telegram.local` user convention), so bot starters
+  join the broadcast audience. The shared upsert also clears a stale
+  `bot_blocked` flag on any verified interaction (`/start` or WebApp
+  login) — messaging the bot proves it is not blocked — while ban fields
+  (`is_banned`, `banned_until`) are never touched: a banned user who
+  `/start`s stays banned and out of the audience. Registration is
+  best-effort in the webhook and never breaks the start-message reply.
+  Tests: `tests/webhook_start.rs` (7).
+
 ## Parity status
 - (a) Closable: **EMPTY — all items above are checked.** Full parity reached
   in CI run **48139279800** (2026-12-08, commit `252ba7c`): Rust job green

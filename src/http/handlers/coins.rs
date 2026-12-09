@@ -640,6 +640,12 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
         if !crate::http::handlers::bot_admin::handle_message(bot_token, message).await?
             && let Some(chat_id) = message["chat"]["id"].as_i64()
         {
+            // User-ordered deviation: /start also registers the sender's
+            // profile (broadcast audience). Best-effort — a failed upsert
+            // must never break the start-message reply.
+            if let Err(error) = telegram::register_bot_start(message).await {
+                tracing::warn!(%error, "bot /start profile registration failed");
+            }
             telegram::send_start_message(bot_token, chat_id).await?;
         }
         return Ok(json_response(200, json!({ "ok": true })));

@@ -131,11 +131,16 @@ pub async fn get_or_create_telegram_user(data: &TelegramUserData) -> laravel::Re
             .ok_or_else(|| laravel::Error::msg("telegram profile without user"))?;
 
         let mut profile = profile;
+        // Interacting with the bot (WebApp login or /start) proves the user
+        // is not blocking it, so a stale `bot_blocked` flag is cleared and
+        // broadcasts reach them again. Ban fields are never touched here —
+        // a banned user stays banned.
         let changed = profile.username != data.username
             || profile.first_name != data.first_name
             || profile.last_name != data.last_name
             || profile.language_code != data.language_code
-            || profile.is_premium != data.is_premium;
+            || profile.is_premium != data.is_premium
+            || profile.bot_blocked;
         if changed {
             update!(profile {
                 username: data.username.clone(),
@@ -143,8 +148,10 @@ pub async fn get_or_create_telegram_user(data: &TelegramUserData) -> laravel::Re
                 last_name: data.last_name.clone(),
                 language_code: data.language_code.clone(),
                 is_premium: data.is_premium,
+                bot_blocked: false,
             })
             .await?;
+            profile.bot_blocked = false;
         }
         return Ok((user, profile, false));
     }
@@ -176,6 +183,40 @@ pub async fn get_or_create_telegram_user(data: &TelegramUserData) -> laravel::Re
     .await?;
 
     Ok((user, profile, true))
+}
+
+/// User-ordered deviation (2026-12-09, see PARITY.md): the source's
+/// `/start` only sent the welcome message and profiles were created solely
+/// by WebApp login; the user ordered `/start` to also register the sender,
+/// so anyone who starts the bot joins the broadcast audience. Only a
+/// private-chat `/start` (optionally with a payload, e.g. `/start ref123`)
+/// registers, using the same upsert as tg-login. Returns the upsert result,
+/// or `None` when the message is not a registrable `/start`.
+pub async fn register_bot_start(
+    message: &serde_json::Value,
+) -> laravel::Result<Option<(User, TelegramProfile, bool)>> {
+    if message["chat"]["type"].as_str() != Some("private") {
+        return Ok(None);
+    }
+    let text = message["text"].as_str().unwrap_or_default().trim();
+    let command = text.split_whitespace().next().unwrap_or_default();
+    let command = command.split('@').next().unwrap_or_default();
+    if command != "/start" {
+        return Ok(None);
+    }
+    let from = &message["from"];
+    let Some(id) = from["id"].as_i64() else {
+        return Ok(None);
+    };
+    let data = TelegramUserData {
+        id,
+        username: from["username"].as_str().unwrap_or_default().to_string(),
+        first_name: from["first_name"].as_str().unwrap_or_default().to_string(),
+        last_name: from["last_name"].as_str().unwrap_or_default().to_string(),
+        language_code: from["language_code"].as_str().unwrap_or_default().to_string(),
+        is_premium: from["is_premium"].as_bool().unwrap_or(false),
+    };
+    get_or_create_telegram_user(&data).await.map(Some)
 }
 
 /// Bot API base call (JSON). Returns the decoded `result` on `ok: true`.
