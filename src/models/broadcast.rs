@@ -13,6 +13,9 @@ pub struct Broadcast {
     #[default]
     pub sender_telegram_id: i64,
     pub text: String,
+    /// Telegram `file_id` of the broadcast photo (workstream J); for a
+    /// photo broadcast `text` holds the caption. Null = text broadcast.
+    pub photo_file_id: Option<String>,
     #[default]
     pub status: String,
     #[default]

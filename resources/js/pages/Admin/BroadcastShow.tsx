@@ -6,6 +6,7 @@ import AdminLayout from '../../components/AdminLayout';
 interface BroadcastItem {
     id: number;
     text: string;
+    photo_url: string | null;
     status: string;
     total_count: number;
     sent_count: number;
@@ -62,10 +63,24 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
 
                 <div className="adm-card" style={{ marginBottom: '1.5rem' }}>
                     <div className="mb-1 text-xs font-semibold tracking-wide" style={{ color: 'var(--muted)' }}>
-                        MESSAGE PREVIEW
+                        {broadcast.photo_url ? 'PHOTO + CAPTION PREVIEW' : 'MESSAGE PREVIEW'}
                     </div>
+                    {broadcast.photo_url && (
+                        <img
+                            src={broadcast.photo_url}
+                            alt="Broadcast photo"
+                            style={{
+                                marginBottom: '0.75rem',
+                                maxWidth: '100%',
+                                maxHeight: '320px',
+                                borderRadius: '10px',
+                                border: '1px solid rgba(255,255,255,0.1)',
+                                objectFit: 'contain',
+                            }}
+                        />
+                    )}
                     <div className="mb-5 text-sm" style={{ whiteSpace: 'pre-wrap' }}>
-                        {broadcast.text}
+                        {broadcast.text || (broadcast.photo_url ? '(no caption)' : '')}
                     </div>
 
                     <div

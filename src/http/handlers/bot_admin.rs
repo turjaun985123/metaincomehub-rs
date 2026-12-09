@@ -134,6 +134,7 @@ pub async fn handle_message(bot_token: &str, message: &serde_json::Value) -> lar
             from_id,
             body,
             Broadcast::STATUS_AWAITING_CONFIRMATION,
+            None,
         )
         .await?;
         let keyboard = json!({

@@ -49,6 +49,7 @@ pub fn routes(route: &mut Router) {
     // bytes without exposing the bot token. `/media/` is in both gate
     // skip lists, like the source's media handling.
     route.get("/media/coins/{id}", coins::coin_photo_proxy);
+    route.get("/media/broadcasts/{id}", coins::broadcast_photo_proxy);
 
     route.get("/all-links/", links::index);
     route.get("/all-links/work-methods/", links::work_methods);
@@ -107,6 +108,12 @@ pub fn routes(route: &mut Router) {
     route.get("/admin/users/", admin_users::users_index);
     route.post("/admin/users/action/", admin_users::profiles_action);
     route.get("/admin/configs/", admin_configs::configs_index);
+    route.get("/admin/configs/bot/", admin_configs::configs_bot);
+    route.get("/admin/configs/gate/", admin_configs::configs_gate);
+    route.get("/admin/configs/about/", admin_configs::configs_about);
+    route.get("/admin/configs/links/", admin_configs::configs_links);
+    route.get("/admin/configs/methods/", admin_configs::configs_methods);
+    route.get("/admin/configs/reports/", admin_configs::configs_reports);
     route.post("/admin/configs/start-message/", admin_configs::start_message_save);
     route.post("/admin/configs/required/", admin_configs::required_config_save);
     route.post("/admin/configs/about/", admin_configs::about_config_save);

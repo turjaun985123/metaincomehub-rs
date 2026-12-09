@@ -2,16 +2,26 @@ use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use app::models::{ApkLink, ChannelLink, User, WorkMethod};
+use app::models::{ApkLink, ChannelLink, TelegramProfile, User, WorkMethod};
 
 async fn make_user(email: &str) -> User {
-    create!(User {
+    let user = create!(User {
         name: "Visitor",
         email: email.to_string(),
         password: "password-password",
     })
     .await
-    .expect("user")
+    .expect("user");
+    // Production sessions always carry a linked Telegram profile; the
+    // gate treats profile-less sessions as "no Telegram" (gate_matrix).
+    create!(TelegramProfile {
+        user_id: user.id as i64,
+        telegram_id: 777002,
+        username: "visitor",
+    })
+    .await
+    .expect("profile");
+    user
 }
 
 #[laravel::test]
@@ -38,7 +48,12 @@ async fn link_pages_render(app: Application) {
         "/all-links/channels/",
         "/all-links/about-us/",
     ] {
-        app.get(path).acting_as(&user).await.assert_ok();
+        app.get(path)
+            .acting_as(&user)
+            .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
+            .cookie("tg_web_check", "gate-token")
+            .await
+            .assert_ok();
     }
 }
 

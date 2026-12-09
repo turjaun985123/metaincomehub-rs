@@ -6,6 +6,7 @@ import AdminLayout from '../../components/AdminLayout';
 interface BroadcastItem {
     id: number;
     text: string;
+    photo_url: string | null;
     status: string;
     total_count: number;
     sent_count: number;
@@ -20,15 +21,38 @@ interface Props {
     history: BroadcastItem[];
 }
 
-/** Custom admin panel — broadcast compose + history (live-only feature). */
+const CAPTION_MAX = 1024;
+
+/** Custom admin panel — broadcast compose + history (live-only feature).
+ *  Compose supports text broadcasts and photo broadcasts (workstream J):
+ *  the photo is uploaded once to Telegram and delivered by file_id with
+ *  the text as its caption (Telegram caption limit: 1024 characters). */
 export default function AdminBroadcast({ audience_count, history }: Props) {
     const page = usePage();
     const flash = page.flash as { error?: string; status?: string } | undefined;
     const [text, setText] = useState('');
+    const [mode, setMode] = useState<'text' | 'photo'>('text');
+    const [photo, setPhoto] = useState<File | null>(null);
+    const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+
+    const captionTooLong = mode === 'photo' && text.length > CAPTION_MAX;
+    const canCompose = mode === 'text' ? !!text.trim() : !!photo && !captionTooLong;
+
+    const pickPhoto = (file: File | null) => {
+        setPhoto(file);
+        setPhotoPreview((old) => {
+            if (old) URL.revokeObjectURL(old);
+            return file ? URL.createObjectURL(file) : null;
+        });
+    };
 
     const compose = () => {
-        if (!text.trim()) return;
-        router.post('/admin/broadcast/', { text });
+        if (!canCompose) return;
+        if (mode === 'photo' && photo) {
+            router.post('/admin/broadcast/', { text, photo }, { forceFormData: true });
+        } else {
+            router.post('/admin/broadcast/', { text });
+        }
     };
 
     return (
@@ -55,13 +79,72 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
                             Audience: {audience_count} users
                         </span>
                     </div>
+                    <div className="admin-configs-nav" style={{ marginBottom: '1rem' }}>
+                        <button
+                            type="button"
+                            onClick={() => setMode('text')}
+                            className={`admin-configs-pill${mode === 'text' ? ' is-active' : ''}`}
+                        >
+                            <i className="fas fa-font" /> Text
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setMode('photo')}
+                            className={`admin-configs-pill${mode === 'photo' ? ' is-active' : ''}`}
+                        >
+                            <i className="fas fa-image" /> Photo
+                        </button>
+                    </div>
+
+                    {mode === 'photo' && (
+                        <div style={{ marginBottom: '0.75rem' }}>
+                            <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)}
+                                className="adm-input"
+                                style={{ padding: '0.55rem 0.8rem' }}
+                            />
+                            <p className="adm-muted mt-1 text-xs">
+                                Max 10 MB. The photo is uploaded once to Telegram and then delivered to everyone by file
+                                reference — fast, no per-user upload.
+                            </p>
+                            {photoPreview && (
+                                <img
+                                    src={photoPreview}
+                                    alt="Broadcast photo preview"
+                                    style={{
+                                        marginTop: '0.75rem',
+                                        maxWidth: '100%',
+                                        maxHeight: '260px',
+                                        borderRadius: '10px',
+                                        border: '1px solid rgba(255,255,255,0.1)',
+                                        objectFit: 'contain',
+                                    }}
+                                />
+                            )}
+                        </div>
+                    )}
+
                     <textarea
                         value={text}
                         onChange={(e) => setText(e.target.value)}
                         rows={4}
-                        placeholder="Write the message everyone will receive…"
+                        placeholder={
+                            mode === 'photo'
+                                ? 'Write the caption that goes with the photo…'
+                                : 'Write the message everyone will receive…'
+                        }
                         className="adm-textarea"
                     />
+                    {mode === 'photo' && (
+                        <div
+                            className="mt-1 text-right text-xs"
+                            style={{ color: captionTooLong ? '#f87171' : 'var(--muted)' }}
+                        >
+                            {text.length}/{CAPTION_MAX} caption characters
+                        </div>
+                    )}
                     {text.trim() && (
                         <div
                             className="mt-3 rounded-[10px] px-4 py-3 text-sm"
@@ -75,7 +158,7 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
                     )}
                     <button
                         type="button"
-                        disabled={!text.trim()}
+                        disabled={!canCompose}
                         onClick={compose}
                         className="adm-btn adm-btn-accent"
                         style={{ marginTop: '1rem' }}
@@ -94,7 +177,23 @@ export default function AdminBroadcast({ audience_count, history }: Props) {
                             style={{ color: 'inherit', textDecoration: 'none' }}
                         >
                             <div className="mb-1 flex items-center justify-between gap-3">
-                                <span className="truncate text-sm font-semibold">{item.text}</span>
+                                <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+                                    {item.photo_url && (
+                                        <img
+                                            src={item.photo_url}
+                                            alt=""
+                                            style={{
+                                                width: '34px',
+                                                height: '34px',
+                                                borderRadius: '7px',
+                                                objectFit: 'cover',
+                                            }}
+                                        />
+                                    )}
+                                    <span className="truncate">
+                                        {item.text || (item.photo_url ? 'Photo broadcast' : '')}
+                                    </span>
+                                </span>
                                 <span
                                     className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold"
                                     style={{ background: 'var(--accent-dim)', color: 'var(--accent)' }}

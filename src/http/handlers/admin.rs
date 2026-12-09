@@ -140,6 +140,8 @@ pub async fn coin_image_remove(user: Authenticated<User>, Params(id): Params<i64
 struct BroadcastView {
     id: i64,
     text: String,
+    /// Token-safe proxy URL of the broadcast photo (workstream J).
+    photo_url: Option<String>,
     status: String,
     total_count: i64,
     sent_count: i64,
@@ -163,6 +165,10 @@ async fn broadcast_view(item: &Broadcast) -> BroadcastView {
     BroadcastView {
         id: item.id,
         text: item.text.clone(),
+        photo_url: item
+            .photo_file_id
+            .as_ref()
+            .map(|_| format!("/media/broadcasts/{}", item.id)),
         status: item.status.clone(),
         total_count: item.total_count,
         sent_count: item.sent_count,
@@ -190,21 +196,68 @@ pub async fn broadcast_index(user: Authenticated<User>) -> laravel::Result<Page>
 }
 
 #[laravel::input]
+#[validate(anyone)]
 pub struct BroadcastInput {
     pub text: Option<String>,
+    pub photo: Option<UploadedFile>,
+}
+
+const BROADCAST_PHOTO_MAX_SIZE: u64 = 10 * 1024 * 1024;
+/// Telegram's hard caption limit for photos.
+const BROADCAST_CAPTION_MAX_CHARS: usize = 1024;
+
+fn back_to_broadcast(message: &str) -> laravel::Result<Response> {
+    inertia::flash("error", message)?;
+    Ok(Redirect::to("/admin/broadcast/").into_response())
 }
 
 /// Compose → draft with preview + audience snapshot (explicit confirm is
-/// the separate send action, like the bot flow).
-pub async fn broadcast_store(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+/// the separate send action, like the bot flow). Photo broadcasts
+/// (workstream J) upload the photo ONCE to Telegram Group 1 here and
+/// store only the returned `file_id`; the text field is the caption.
+pub async fn broadcast_store(
+    user: Authenticated<User>,
+    telegram_config: Section<Telegram>,
+    laravel::validation::Valid(input): laravel::validation::Valid<BroadcastInput>,
+) -> laravel::Result<Response> {
     require_admin(&user)?;
-    let input: BroadcastInput = request.parse()?;
     let text = input.text.unwrap_or_default().trim().to_string();
-    if text.is_empty() {
-        inertia::flash("error", "Broadcast message cannot be empty.")?;
-        return Ok(Redirect::to("/admin/broadcast/").into_response());
+
+    let Some(photo) = input.photo else {
+        if text.is_empty() {
+            return back_to_broadcast("Broadcast message cannot be empty.");
+        }
+        let created =
+            broadcast::create_broadcast(Some(user.id as i64), 0, &text, Broadcast::STATUS_DRAFT, None).await?;
+        return Ok(Redirect::to(format!("/admin/broadcast/{}/", created.id)).into_response());
+    };
+
+    if text.chars().count() > BROADCAST_CAPTION_MAX_CHARS {
+        return back_to_broadcast("Photo caption must be 1024 characters or fewer.");
     }
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, &text, Broadcast::STATUS_DRAFT).await?;
+    let is_image = photo.content_type().map(|ct| ct.starts_with("image/")).unwrap_or(false);
+    if !is_image {
+        return back_to_broadcast("Only image files are accepted for broadcast photos.");
+    }
+    if photo.size() > BROADCAST_PHOTO_MAX_SIZE {
+        return back_to_broadcast("Broadcast photo must be under 10 MB.");
+    }
+    let Some(group_chat_id) = telegram_config.group_chat_id.as_deref().filter(|g| !g.is_empty()) else {
+        return back_to_broadcast("Photo could not be uploaded to Telegram — the bot is not configured for Group 1.");
+    };
+    let bytes = photo.bytes().await?;
+    let file_name = if photo.client_name().is_empty() {
+        format!("broadcast.{}", photo.extension().unwrap_or("jpg"))
+    } else {
+        photo.client_name().to_string()
+    };
+    let mime = photo.content_type().unwrap_or("image/jpeg").to_string();
+    let file_id = telegram::send_photo(telegram_config.bot_token(), group_chat_id, bytes, &file_name, &mime).await?;
+    let Some(file_id) = file_id else {
+        return back_to_broadcast("Photo could not be uploaded to Telegram — please try again.");
+    };
+    let created =
+        broadcast::create_broadcast(Some(user.id as i64), 0, &text, Broadcast::STATUS_DRAFT, Some(file_id)).await?;
     Ok(Redirect::to(format!("/admin/broadcast/{}/", created.id)).into_response())
 }
 

@@ -249,7 +249,7 @@ async fn configs_singletons_and_report_marks(app: Application) {
         .acting_as(&admin)
         .form([("message_text", "Hello admins"), ("button_text", "Open")])
         .await
-        .assert_redirect_to("/admin/configs/");
+        .assert_redirect_to("/admin/configs/bot/");
     let report_date = "2026-12-08".to_string();
     let report_file = "ok.txt".to_string();
     let report_total = "42".to_string();
@@ -262,11 +262,16 @@ async fn configs_singletons_and_report_marks(app: Application) {
             ("total_ok_usernames", &report_total),
         ])
         .await
-        .assert_redirect_to("/admin/configs/");
+        .assert_redirect_to("/admin/configs/reports/");
     let report = ProcessedReport::query().first().await.expect("q").expect("report");
     assert_eq!(report.total_ok_usernames, 42);
 
-    app.get("/admin/configs/").acting_as(&admin).await.assert_ok();
+    // Configs landing redirects to the first group page (workstream I).
+    app.get("/admin/configs/")
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/admin/configs/bot/");
+    app.get("/admin/configs/bot/").acting_as(&admin).await.assert_ok();
     app.get("/admin/sessions/").acting_as(&admin).await.assert_ok();
     app.get("/admin/submissions/").acting_as(&admin).await.assert_ok();
     app.get("/admin/users/").acting_as(&admin).await.assert_ok();

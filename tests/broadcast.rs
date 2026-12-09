@@ -1,4 +1,4 @@
-use laravel::http::client::{self, Request};
+use laravel::http::client::{self, Attachment, Request};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -36,7 +36,7 @@ async fn audience_excludes_banned_and_blocked_profiles(_app: Application) {
     make_profile(&user, 222, true, false).await;
     make_profile(&user, 333, false, true).await;
 
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello", Broadcast::STATUS_QUEUED, None)
         .await
         .expect("broadcast");
     assert_eq!(created.total_count, 1);
@@ -66,7 +66,7 @@ async fn chunk_sends_marks_blocked_and_completes(_app: Application) {
         }
     });
 
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello all", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello all", Broadcast::STATUS_QUEUED, None)
         .await
         .expect("broadcast");
     let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
@@ -103,7 +103,7 @@ async fn rate_limit_retries_after_retry_after(_app: Application) {
             .push(json!({ "ok": true, "result": {} })),
     );
 
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "slow down", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "slow down", Broadcast::STATUS_QUEUED, None)
         .await
         .expect("broadcast");
     let result = broadcast::process_chunk("123456:fake-token", created.id, 100)
@@ -122,7 +122,7 @@ async fn resume_only_touches_queued_deliveries(_app: Application) {
     make_profile(&user, 111, false, false).await;
     make_profile(&user, 222, false, false).await;
 
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "resume me", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "resume me", Broadcast::STATUS_QUEUED, None)
         .await
         .expect("broadcast");
     // Simulate a previous run that already delivered to the first user.
@@ -161,9 +161,15 @@ async fn chunk_delivers_full_audience_in_parallel(_app: Application) {
     }
     let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
 
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "hello everyone", Broadcast::STATUS_QUEUED)
-        .await
-        .expect("broadcast");
+    let created = broadcast::create_broadcast(
+        Some(user.id as i64),
+        0,
+        "hello everyone",
+        Broadcast::STATUS_QUEUED,
+        None,
+    )
+    .await
+    .expect("broadcast");
     assert_eq!(created.total_count, 60);
 
     let started = std::time::Instant::now();
@@ -222,7 +228,7 @@ async fn rate_limit_mid_run_still_delivers_everyone(_app: Application) {
             .when_empty(json!({ "ok": true, "result": {} })),
     );
 
-    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "important", Broadcast::STATUS_QUEUED)
+    let created = broadcast::create_broadcast(Some(user.id as i64), 0, "important", Broadcast::STATUS_QUEUED, None)
         .await
         .expect("broadcast");
     let result = broadcast::process_chunk("123456:fake-token", created.id, 250)
@@ -346,4 +352,147 @@ async fn web_admin_broadcast_compose_confirm_flow(app: Application) {
     let queued = Broadcast::find(draft.id).await.expect("query").expect("broadcast");
     assert_eq!(queued.status, Broadcast::STATUS_COMPLETED);
     assert_eq!(queued.sent_count + queued.failed_count + queued.blocked_count, 1);
+}
+
+// ── Workstream J: photo broadcasts ────────────────────────────────────
+
+/// Photo broadcasts are composed with the bot configured (the photo is
+/// uploaded once to Group 1 at compose time).
+fn app_with_telegram() -> Application {
+    app::testing::configure()
+        .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
+        .with_env("TELEGRAM_GROUP_CHAT_ID", "-1001234567890")
+        .create()
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn photo_broadcast_creation_uploads_once_and_stores_file_id(app: Application) {
+    let http = client::fake().with("api.telegram.org/*", |request: &Request| {
+        if request.url().contains("sendPhoto") {
+            client::response().json(json!({
+                "ok": true,
+                "result": { "message_id": 7, "photo": [
+                    { "file_id": "SMALL_ID", "width": 90, "height": 90 },
+                    { "file_id": "BIG_ID", "width": 1280, "height": 720 }
+                ] }
+            }))
+        } else {
+            client::response().json(json!({ "ok": true, "result": {} }))
+        }
+    });
+    let admin = make_user("photo-admin@telegram.local", true).await;
+    make_profile(&admin, 555, false, false).await;
+
+    app.post("/admin/broadcast/")
+        .acting_as(&admin)
+        .form([("text", "Sale starts now")])
+        .attach("photo", Attachment::fake_image("promo.png", 96, 96))
+        .await
+        .assert_redirect();
+
+    // One upload to Group 1, nothing else.
+    http.assert_sent_count(1);
+    http.assert_sent(|request| {
+        request.url().contains("sendPhoto")
+            && request.data()["chat_id"] == json!("-1001234567890")
+            && request.has_file("photo", "promo.png")
+    });
+
+    let created = Broadcast::query().first().await.expect("query").expect("broadcast");
+    assert_eq!(created.photo_file_id.as_deref(), Some("BIG_ID"));
+    assert_eq!(created.text, "Sale starts now");
+    assert_eq!(created.status, Broadcast::STATUS_DRAFT);
+    assert_eq!(created.total_count, 1);
+}
+
+#[laravel::test(app = app_with_telegram)]
+async fn photo_broadcast_rejects_caption_over_1024_chars(app: Application) {
+    let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
+    let admin = make_user("cap-admin@telegram.local", true).await;
+    let long_caption = "x".repeat(1025);
+
+    app.post("/admin/broadcast/")
+        .acting_as(&admin)
+        .form([("text", long_caption.as_str())])
+        .attach("photo", Attachment::fake_image("promo.png", 96, 96))
+        .await
+        .assert_redirect_to("/admin/broadcast/");
+
+    // Rejected before any Telegram call and before any row is created.
+    http.assert_sent_count(0);
+    let count = Broadcast::query().count().await.expect("count");
+    assert_eq!(count as i64, 0);
+}
+
+#[laravel::test]
+async fn photo_deliveries_send_photo_by_file_id_with_caption(_app: Application) {
+    let user = make_user("photodel@telegram.local", false).await;
+    for i in 0..3i64 {
+        make_profile(&user, 30_000 + i, false, false).await;
+    }
+    let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
+
+    let created = broadcast::create_broadcast(
+        Some(user.id as i64),
+        0,
+        "Look at this",
+        Broadcast::STATUS_QUEUED,
+        Some("PHOTO_FILE_ID".to_string()),
+    )
+    .await
+    .expect("broadcast");
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 250)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 3);
+    http.assert_sent_count(3);
+    http.assert_sent(|request| {
+        request.url().contains("sendPhoto")
+            && request.data()["photo"] == json!("PHOTO_FILE_ID")
+            && request.data()["caption"] == json!("Look at this")
+    });
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(after.sent_count, 3);
+}
+
+#[laravel::test]
+async fn photo_broadcast_survives_rate_limit_and_reaches_everyone(_app: Application) {
+    let user = make_user("photolimit@telegram.local", false).await;
+    for i in 0..5i64 {
+        make_profile(&user, 40_000 + i, false, false).await;
+    }
+    let rate_limited = || {
+        client::response().status(429).json(json!({
+            "ok": false, "error_code": 429, "description": "Too Many Requests",
+            "parameters": { "retry_after": 0 },
+        }))
+    };
+    let http = client::fake().with(
+        "api.telegram.org/*",
+        client::sequence()
+            .push(rate_limited())
+            .push(rate_limited())
+            .when_empty(json!({ "ok": true, "result": {} })),
+    );
+
+    let created = broadcast::create_broadcast(
+        Some(user.id as i64),
+        0,
+        "caption",
+        Broadcast::STATUS_QUEUED,
+        Some("PHOTO_FILE_ID".to_string()),
+    )
+    .await
+    .expect("broadcast");
+    let result = broadcast::process_chunk("123456:fake-token", created.id, 250)
+        .await
+        .expect("chunk");
+    assert_eq!(result.processed, 5);
+    assert!(!result.remaining);
+    // 5 deliveries + exactly the 2 rate-limited retries.
+    http.assert_sent_count(7);
+    let after = Broadcast::find(created.id).await.expect("query").expect("broadcast");
+    assert_eq!(after.status, Broadcast::STATUS_COMPLETED);
+    assert_eq!(after.sent_count, 5);
 }

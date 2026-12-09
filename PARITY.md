@@ -238,6 +238,27 @@ live-only features surface, they get added to this list the same way.
   - Persistence: `broadcasts` (sender, text, status, total/sent/failed/
     blocked counters, timestamps) + `broadcast_deliveries` (per-user
     status/attempts/error) so progress survives restarts.
+  - **Photo + caption broadcasts (workstream J, user order 2026-12-09)**:
+    the panel composer has a Text / Photo selector. Photo mode takes an
+    image upload (sniffed image type, ≤ 10 MB) + a caption (≤ 1024
+    chars, Telegram's caption limit, validated server-side before any
+    upload). At draft creation the photo is uploaded ONCE via the bot
+    to Group 1 (same `sendPhoto` path as coin photos) and only the
+    largest-size `file_id` is stored (`broadcasts.photo_file_id`,
+    migration 000008); the caption lives in `broadcasts.text`. A failed
+    Group-1 upload aborts with a clear error — no broken draft is
+    created. Deliveries branch in the chunk processor: photo broadcasts
+    send `sendPhoto` with the stored `file_id` + caption (no
+    per-recipient upload, so the workstream-A pacing/concurrency and
+    all reach-everyone guarantees apply unchanged). The detail page
+    and history show the photo through the token-safe proxy
+    `GET /media/broadcasts/{id}`. The bot-side `/broadcast` flow stays
+    text-only (photo broadcasts are panel-only — no bot photo flow was
+    evidenced or invented). Tests: `tests/broadcast.rs` — creation
+    stores the largest file_id after exactly one Group-1 upload,
+    >1024-char caption rejected before any Telegram call, deliveries
+    assert `sendPhoto` + file_id + caption for every recipient, and a
+    photo run whose first sends hit 429 still reaches everyone.
 - [x] **Coin photos**: each coin card on the live site shows a distinct
   custom photo (Coinsta Coin logo, Top/Nitro follower images) in the
   card's icon slot, above the "Submit to Admin →" button; the zip has no
@@ -334,6 +355,27 @@ guest redirects (row 1) are unchanged. Tests: `tests/admin_auth.rs` (7) +
   with 20-per-page pagination that preserves the query, a result count
   and a "No users found for '<q>'" empty state, following the Orders
   changelist's established pattern. Tests: `tests/admin_users.rs` (3).
+- **2026-12-09 — admin Configs reorganized into group pages**
+  (workstream I; user: "admin config section ta ekta total gozamil
+  hoye gese"). Presentation only — no handler logic, fields, or save
+  endpoints changed. The one endless Configs page is split into
+  focused groups, each its own page under a pill sub-navigation that
+  works in both admin shells: **Bot & Messages** (`/admin/configs/bot/`
+  — bot start message), **Telegram Gate** (`/admin/configs/gate/` —
+  telegram-required config), **About & Home** (`/admin/configs/about/`
+  — about-us + home buttons), **Links** (`/admin/configs/links/` —
+  APK, channel and social links), **Methods**
+  (`/admin/configs/methods/` — work methods + global payment methods),
+  and **Reports** (`/admin/configs/reports/` — processed-report marks;
+  the five user-named groups do not cover it, so it keeps its own
+  group rather than dropping the feature). `/admin/configs/` redirects
+  to the first group. Each card carries a plain-language title and a
+  one-line description of what it controls, with its own save. Save
+  actions now redirect back to their own group page instead of the old
+  single page. Each group handler passes ONLY its group's props (the
+  page renders nothing else). Tests: `tests/admin_configs.rs` (each
+  group page's props contain only its own forms) +
+  `tests/admin_instagram.rs` redirect updates.
 - **2026-12-09 — `/start` registers the sender's profile** (user order:
   "/start dilei profile save koro"). The source's webhook answered `/start`
   with only the welcome message; profiles were created solely by WebApp

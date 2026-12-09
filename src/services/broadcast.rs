@@ -84,22 +84,8 @@ pub enum SendOutcome {
     Failed(String),
 }
 
-/// One Bot API sendMessage with full outcome classification (bot_api()
-/// swallows error details, so broadcasts call the client directly).
-pub async fn send_one(bot_token: &str, chat_id: i64, text: &str) -> SendOutcome {
-    if bot_token.is_empty() {
-        return SendOutcome::Failed("bot token not configured".to_string());
-    }
-    let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
-    let response = match client::post(&url)
-        .json(serde_json::json!({ "chat_id": chat_id, "text": text }))
-        .await
-    {
-        Ok(response) => response,
-        Err(error) => return SendOutcome::Failed(error.to_string()),
-    };
-    let status = response.status();
-    let body: serde_json::Value = response.json().unwrap_or(serde_json::Value::Null);
+/// Classify one Bot API response (shared by text and photo sends).
+fn classify(status: laravel::http::StatusCode, body: &serde_json::Value) -> SendOutcome {
     if body["ok"].as_bool() == Some(true) {
         return SendOutcome::Sent;
     }
@@ -114,6 +100,60 @@ pub async fn send_one(bot_token: &str, chat_id: i64, text: &str) -> SendOutcome 
         }
         403 => SendOutcome::Blocked(description),
         _ => SendOutcome::Failed(format!("{error_code}: {description}")),
+    }
+}
+
+async fn bot_api_call(bot_token: &str, method: &str, payload: serde_json::Value) -> SendOutcome {
+    if bot_token.is_empty() {
+        return SendOutcome::Failed("bot token not configured".to_string());
+    }
+    let url = format!("https://api.telegram.org/bot{bot_token}/{method}");
+    let response = match client::post(&url).json(payload).await {
+        Ok(response) => response,
+        Err(error) => return SendOutcome::Failed(error.to_string()),
+    };
+    let status = response.status();
+    let body: serde_json::Value = response.json().unwrap_or(serde_json::Value::Null);
+    classify(status, &body)
+}
+
+/// One Bot API sendMessage with full outcome classification (bot_api()
+/// swallows error details, so broadcasts call the client directly).
+pub async fn send_one(bot_token: &str, chat_id: i64, text: &str) -> SendOutcome {
+    bot_api_call(
+        bot_token,
+        "sendMessage",
+        serde_json::json!({ "chat_id": chat_id, "text": text }),
+    )
+    .await
+}
+
+/// One Bot API sendPhoto by stored `file_id` (workstream J): no
+/// per-recipient upload — Telegram serves the file from its own
+/// servers, so photo deliveries are as fast as text ones. The caption
+/// is the broadcast text; an empty caption is omitted.
+pub async fn send_photo_one(bot_token: &str, chat_id: i64, file_id: &str, caption: &str) -> SendOutcome {
+    let mut payload = serde_json::json!({ "chat_id": chat_id, "photo": file_id });
+    if !caption.is_empty() {
+        payload["caption"] = serde_json::Value::String(caption.to_string());
+    }
+    bot_api_call(bot_token, "sendPhoto", payload).await
+}
+
+/// What one delivery sends: a text message, or a photo by `file_id`
+/// with the broadcast text as its caption (workstream J).
+#[derive(Debug, Clone)]
+pub enum BroadcastPayload {
+    Text(String),
+    Photo { file_id: String, caption: String },
+}
+
+impl BroadcastPayload {
+    async fn send(&self, bot_token: &str, chat_id: i64) -> SendOutcome {
+        match self {
+            BroadcastPayload::Text(text) => send_one(bot_token, chat_id, text).await,
+            BroadcastPayload::Photo { file_id, caption } => send_photo_one(bot_token, chat_id, file_id, caption).await,
+        }
     }
 }
 
@@ -135,12 +175,14 @@ pub async fn create_broadcast(
     sender_telegram_id: i64,
     text: &str,
     status: &str,
+    photo_file_id: Option<String>,
 ) -> laravel::Result<Broadcast> {
     let audience = audience().await?;
     let broadcast = create!(Broadcast {
         sender_user_id,
         sender_telegram_id,
         text: text.to_string(),
+        photo_file_id,
         status: status.to_string(),
         total_count: audience.len() as i64,
     })
@@ -192,14 +234,14 @@ enum DeliveryOutcome {
 async fn deliver_one(
     pacer: &Pacer,
     bot_token: &str,
-    text: &str,
+    payload: &BroadcastPayload,
     delivery: BroadcastDelivery,
 ) -> laravel::Result<DeliveryOutcome> {
     let mut delivery = delivery;
     let mut waits = 0;
     loop {
         pacer.wait_turn().await;
-        match send_one(bot_token, delivery.chat_id, text).await {
+        match payload.send(bot_token, delivery.chat_id).await {
             SendOutcome::Sent => {
                 let now: laravel::time::Timestamp = laravel::now().into();
                 update!(delivery {
@@ -283,14 +325,20 @@ pub async fn process_chunk(bot_token: &str, broadcast_id: i64, chunk_size: i64) 
         .get()
         .await?;
 
-    let text = broadcast.text.clone();
+    let payload = match &broadcast.photo_file_id {
+        Some(file_id) => BroadcastPayload::Photo {
+            file_id: file_id.clone(),
+            caption: broadcast.text.clone(),
+        },
+        None => BroadcastPayload::Text(broadcast.text.clone()),
+    };
     let pacer = Arc::new(Pacer::new());
     // A delivery whose persistence fails must not cancel the others
     // (task::map stops on the first Err), so errors fold into an outcome.
     let outcomes = task::map(deliveries, CONCURRENCY, async |delivery| {
         let pacer = Arc::clone(&pacer);
         Ok::<DeliveryOutcome, laravel::Error>(
-            deliver_one(&pacer, bot_token, &text, delivery)
+            deliver_one(&pacer, bot_token, &payload, delivery)
                 .await
                 .unwrap_or(DeliveryOutcome::Errored),
         )

@@ -642,6 +642,34 @@ pub async fn coin_photo_proxy(
         .with_header("cache-control", "public, max-age=3600"))
 }
 
+/// Broadcast photo proxy (workstream J): same token-safe pattern as the
+/// coin photo proxy — resolves the broadcast's stored Telegram file_id
+/// and streams the bytes; the bot token never reaches the browser.
+pub async fn broadcast_photo_proxy(
+    telegram_config: Section<Telegram>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let broadcast = crate::models::Broadcast::find(id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let Some(file_id) = broadcast.photo_file_id.as_deref().filter(|f| !f.is_empty()) else {
+        return Err(laravel::abort(404));
+    };
+    let bot_token = telegram_config.bot_token();
+    if bot_token.is_empty() {
+        return Err(laravel::abort(404));
+    }
+    let file_path = telegram::get_file_path(bot_token, file_id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let (bytes, content_type) = telegram::download_file(bot_token, &file_path)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(Response::new(bytes)
+        .with_header("content-type", content_type)
+        .with_header("cache-control", "public, max-age=3600"))
+}
+
 /// Source `telegram_webhook` (CSRF-exempt): secret-header verify, /start on
 /// any message, approve/reject callbacks.
 pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> laravel::Result<Response> {
