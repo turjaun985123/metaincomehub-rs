@@ -4,12 +4,14 @@ import { useState } from 'react';
 import AdminNav from '../../components/AdminNav';
 import Layout from '../../components/Layout';
 
+type SenderToken = string;
+
 export interface AdminOrder {
     id: number;
     order_id: string;
     coin_name: string;
     username: string;
-sender_token: <redacted>
+    sender_token: SenderToken;
     amount_k: string;
     total_amount: string;
     status: string;
