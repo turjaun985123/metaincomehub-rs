@@ -1,8 +1,9 @@
-use laravel::http::middleware::PreventRequestForgery;
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_configs, admin_instagram, admin_users, coins, home, instagram, links, payments, telegram_auth,
+    admin, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram, links, payments,
+    telegram_auth,
 };
 
 pub fn routes(route: &mut Router) {
@@ -50,6 +51,15 @@ pub fn routes(route: &mut Router) {
     route.get("/all-links/apks/", links::apks);
     route.get("/all-links/channels/", links::channels);
     route.get("/all-links/about-us/", links::about_us);
+
+    // Web admin login (source: Django admin username/password login).
+    // `/admin/` paths sit in both gate skip lists, so these stay reachable
+    // without a session; the POST is throttled against brute force.
+    route.get("/admin/login/", admin_auth::login_page);
+    route
+        .post("/admin/login/", admin_auth::login)
+        .middleware(Throttle::per_minute(10).bucket("admin-login"));
+    route.post("/admin/logout/", admin_auth::logout);
 
     // Custom admin panel (is_admin-gated inside the handlers)
     route.get("/admin/coins/", admin::coins_index);

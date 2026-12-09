@@ -3496,6 +3496,20 @@ body {
     margin-bottom: 1rem;
 }
 
+/* Web admin login: standalone centered card (source: Django admin login),
+   built from the .adm-* helpers above. */
+.admin-login {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+}
+.admin-login-card {
+    width: 100%;
+    max-width: 380px;
+}
+
 /* ── Admin orders (original admin change_list.html, scoped) ── */
 .admin-orders {
     --surface: #0f1520;

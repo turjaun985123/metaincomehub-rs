@@ -24,6 +24,9 @@ export default function AdminNav({ current }: { current: string }) {
                     </Link>
                 );
             })}
+            <Link href="/admin/logout/" method="post" as="button" className="admin-nav-link">
+                Logout
+            </Link>
         </nav>
     );
 }
