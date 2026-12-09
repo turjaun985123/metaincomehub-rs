@@ -313,10 +313,7 @@ pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
     for order in &recent {
         recent_orders.push(order_view(order).await);
     }
-    Ok(inertia::render(
-        "Admin/Dashboard",
-        props! { stats, recent_orders },
-    ))
+    Ok(inertia::render("Admin/Dashboard", props! { stats, recent_orders }))
 }
 
 // ── Orders ───────────────────────────────────────────────────────────

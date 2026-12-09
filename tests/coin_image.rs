@@ -86,10 +86,7 @@ async fn upload_sends_photo_to_group_1_and_saves_largest_file_id(app: Applicatio
         .acting_as(&admin)
         .await;
     response.assert_ok();
-    assert_eq!(
-        response.json()["image_url"],
-        json!(format!("/media/coins/{}", coin.id))
-    );
+    assert_eq!(response.json()["image_url"], json!(format!("/media/coins/{}", coin.id)));
 }
 
 #[laravel::test(app = app_with_telegram)]
@@ -204,10 +201,7 @@ async fn legacy_local_photo_still_resolves_to_storage_url(app: Application) {
         .acting_as(&admin)
         .await;
     response.assert_ok();
-    assert_eq!(
-        response.json()["image_url"],
-        json!("/storage/coins/legacy.jpg")
-    );
+    assert_eq!(response.json()["image_url"], json!("/storage/coins/legacy.jpg"));
 }
 
 #[laravel::test]

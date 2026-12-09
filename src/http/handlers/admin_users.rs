@@ -55,8 +55,7 @@ pub async fn users_index(user: Authenticated<User>, Query(query): Query<UsersQue
     if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let needle = q.to_lowercase();
         let users = User::query().get().await?;
-        let users_by_id: std::collections::HashMap<i64, &User> =
-            users.iter().map(|u| (u.id as i64, u)).collect();
+        let users_by_id: std::collections::HashMap<i64, &User> = users.iter().map(|u| (u.id as i64, u)).collect();
         profiles.retain(|profile| {
             profile.username.to_lowercase().contains(&needle)
                 || profile.first_name.to_lowercase().contains(&needle)
