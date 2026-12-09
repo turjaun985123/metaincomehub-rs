@@ -20,6 +20,65 @@ async fn admin_login_page_renders_for_guests(app: Application) {
 }
 
 #[laravel::test]
+async fn guests_are_sent_to_the_panel_login_from_admin_paths(app: Application) {
+    // The framework's one marked login page is /require-telegram/ (the
+    // public site's gate) — admin guests must land on the PANEL login
+    // instead, from the bare /admin, the dashboard, and deep pages.
+    for path in [
+        "/admin",
+        "/admin/",
+        "/admin/orders/",
+        "/admin/coins/",
+        "/admin/users/",
+        "/admin/broadcast/",
+        "/admin/configs/",
+    ] {
+        app.get(path).await.assert_redirect_to("/admin/login/");
+    }
+}
+
+#[laravel::test]
+async fn admin_without_trailing_slash_canonicalizes_to_the_dashboard(app: Application) {
+    let admin = make_user("boss", "boss@telegram.local", "correct-horse", true).await;
+
+    app.get("/admin")
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/admin/");
+    app.get("/admin/").acting_as(&admin).await.assert_ok();
+}
+
+#[laravel::test]
+async fn login_after_a_deep_link_lands_back_on_the_requested_page(app: Application) {
+    make_user("boss", "boss@telegram.local", "correct-horse", true).await;
+
+    // Guest asks for a deep admin page and is bounced to the login…
+    let bounced = app.get("/admin/orders/").await;
+    bounced.assert_redirect_to("/admin/login/");
+
+    // …signs in on that same session, and lands where they were headed.
+    let login = app
+        .post("/admin/login/")
+        .with_cookies_from(&bounced)
+        .form([("username", "boss"), ("password", "correct-horse")])
+        .await;
+    login.assert_redirect_to("/admin/orders/");
+
+    app.get("/admin/orders/")
+        .with_cookies_from(&login)
+        .await
+        .assert_ok();
+}
+
+#[laravel::test]
+async fn non_admin_session_gets_the_panel_denial_not_the_telegram_gate(app: Application) {
+    let member = make_user("member", "member@telegram.local", "correct-horse", false).await;
+
+    app.get("/admin/").acting_as(&member).await.assert_forbidden();
+    app.get("/admin").acting_as(&member).await.assert_redirect_to("/admin/");
+}
+
+#[laravel::test]
 async fn admin_login_rejects_wrong_password(app: Application) {
     make_user("boss", "boss@telegram.local", "correct-horse", true).await;
 
@@ -29,11 +88,12 @@ async fn admin_login_rejects_wrong_password(app: Application) {
         .await;
     response.assert_redirect_to("/admin/login/").assert_guest();
 
-    // Still gated afterwards.
+    // Still gated afterwards — to the panel's own login, not the
+    // Telegram gate.
     app.get("/admin/")
         .with_cookies_from(&response)
         .await
-        .assert_redirect_to("/require-telegram");
+        .assert_redirect_to("/admin/login/");
 }
 
 #[laravel::test]
@@ -98,5 +158,5 @@ async fn admin_logout_returns_to_gated_state(app: Application) {
     app.get("/admin/")
         .with_cookies_from(&logout)
         .await
-        .assert_redirect_to("/require-telegram");
+        .assert_redirect_to("/admin/login/");
 }

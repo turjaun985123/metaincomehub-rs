@@ -10,7 +10,15 @@ use laravel::http::Response;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
+use crate::http::middleware::ADMIN_INTENDED;
 use crate::models::User;
+
+/// `/admin` without the trailing slash canonicalizes to the dashboard
+/// URL. Guests never get here — the `admin_gate` middleware has already
+/// sent them to the login page.
+pub async fn admin_root() -> laravel::Result<Response> {
+    Ok(Redirect::to("/admin/").into_response())
+}
 
 #[laravel::input]
 pub struct AdminLoginInput {
@@ -34,7 +42,9 @@ fn invalid_login() -> laravel::Result<Response> {
 /// Authenticate an admin by username (email or name) + password — the
 /// exact lookup the bot `/admin` command performs — then establish the
 /// framework web session (same `auth.login` the tg-login flow uses).
-pub async fn login(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
+/// On success the admin lands on the panel URL they originally asked
+/// for (stored by the `admin_gate` middleware), or the dashboard.
+pub async fn login(auth: Auth<User>, session: Session, request: Request) -> laravel::Result<Response> {
     let input: AdminLoginInput = request.parse().unwrap_or(AdminLoginInput {
         username: None,
         password: None,
@@ -63,7 +73,18 @@ pub async fn login(auth: Auth<User>, request: Request) -> laravel::Result<Respon
     };
 
     auth.login(&user).await?;
-    Ok(Redirect::to("/admin/").into_response())
+
+    // Honour the URL the guest originally asked for, as long as it is
+    // a panel URL (never the login/logout endpoints themselves).
+    let target = session
+        .pull::<String>(ADMIN_INTENDED)
+        .filter(|url| {
+            url == "/admin"
+                || (url.starts_with("/admin/") && url != "/admin/login/" && url != "/admin/logout/")
+        })
+        .map(|url| if url == "/admin" { "/admin/".to_string() } else { url })
+        .unwrap_or_else(|| "/admin/".to_string());
+    Ok(Redirect::to(target).into_response())
 }
 
 /// End the web session and return to the login page.

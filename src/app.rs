@@ -3,7 +3,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::SecurityHeaders;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, ban_check, telegram_check, telegram_framing};
+use crate::http::middleware::{HandleInertiaRequests, admin_gate, ban_check, telegram_check, telegram_framing};
 use crate::models::User;
 use crate::routes;
 
@@ -39,7 +39,8 @@ pub fn configure() -> ApplicationBuilder {
                 web.prepend(telegram_framing);
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(telegram_check)
-                    .append(ban_check);
+                    .append(ban_check)
+                    .append(admin_gate);
             });
             middleware.api(|api| {
                 api.prepend(SecurityHeaders);
