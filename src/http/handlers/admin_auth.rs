@@ -549,9 +549,6 @@ pub async fn change_password(auth: Auth<User>, request: Request) -> laravel::Res
         reset.delete().await?;
     }
 
-    inertia::flash(
-        "status",
-        "Password changed. Other devices have been signed out.",
-    )?;
+    inertia::flash("status", "Password changed. Other devices have been signed out.")?;
     Ok(Redirect::to("/admin/security/").into_response())
 }
