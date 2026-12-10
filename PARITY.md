@@ -1092,3 +1092,22 @@ Admin / Instagram / broadcast / performance fixes from the
   propagate write errors; the handlers flash an error instead of
   panicking, and a failed save no longer serves a zero-byte 200
   download.
+
+## Admin change password (user report 2026-12-10)
+
+- The custom panel had no way to change the admin password (the
+  source's Django admin did — this restores that capability).
+  `/admin/security/` now carries a **Change password** card above
+  Password recovery: current password + new password + confirm,
+  posting to `POST /admin/security/change-password/` (admin-only,
+  throttled 10/min like the login POST).
+- The current password is verified against the account hash first;
+  a wrong one flashes an error and changes nothing. New-password
+  rules are the forgotten-password flow's, word for word (at least
+  8 characters; confirmation must match).
+- Success uses the framework's `auth.update_password`: this session
+  stays signed in (fingerprint refreshed), every other web session
+  is signed out on its next request, and bot admin sessions plus
+  outstanding reset codes are dropped — the same cleanup a
+  completed reset performs. The forgotten-password flow, recovery
+  ID form and login are untouched.

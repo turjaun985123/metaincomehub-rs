@@ -481,3 +481,77 @@ pub async fn save_recovery_telegram(auth: Auth<User>, request: Request) -> larav
     inertia::flash("status", "Recovery Telegram ID saved.")?;
     Ok(Redirect::to("/admin/security/").into_response())
 }
+
+#[laravel::input]
+pub struct ChangePasswordInput {
+    pub current_password: Option<String>,
+    pub password: Option<String>,
+    pub password_confirmation: Option<String>,
+}
+
+/// Security page form: change the signed-in admin's password (user
+/// report 2026-12-10 — the custom panel had no way to do this; the
+/// source's Django admin did). The current password is verified
+/// against the account hash first, so an unlocked browser alone
+/// cannot take the account over. The new-password rules are the
+/// forgotten-password flow's, word for word. `auth.update_password`
+/// hashes + stores and refreshes this session's password fingerprint
+/// (this device stays signed in; every other web session fails the
+/// fingerprint check on its next request). Bot admin sessions and
+/// any outstanding reset codes are dropped, exactly as a completed
+/// reset drops them.
+pub async fn change_password(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
+    let Some(user) = auth.user().await? else {
+        return Ok(Redirect::to("/admin/login/").into_response());
+    };
+    if !user.is_admin {
+        return Err(laravel::abort(403));
+    }
+    let input: ChangePasswordInput = request.parse().unwrap_or(ChangePasswordInput {
+        current_password: None,
+        password: None,
+        password_confirmation: None,
+    });
+    let current_password = input.current_password.unwrap_or_default();
+    let password = input.password.unwrap_or_default();
+    let confirmation = input.password_confirmation.unwrap_or_default();
+
+    if !laravel::hash::check(&current_password, &user.password).await {
+        inertia::flash("error", "Current password is incorrect.")?;
+        return Ok(Redirect::to("/admin/security/").into_response());
+    }
+    if password.len() < 8 {
+        inertia::flash("error", "New password must be at least 8 characters.")?;
+        return Ok(Redirect::to("/admin/security/").into_response());
+    }
+    if password != confirmation {
+        inertia::flash("error", "Passwords do not match.")?;
+        return Ok(Redirect::to("/admin/security/").into_response());
+    }
+
+    let new_password: laravel::hash::Password = password.as_str().into();
+    auth.update_password(&new_password).await?;
+
+    let user_id = user.id as i64;
+    for bot_session in BotAdminSession::query()
+        .filter(BotAdminSession::user_id.eq(user_id))
+        .get()
+        .await?
+    {
+        bot_session.delete().await?;
+    }
+    for reset in AdminPasswordReset::query()
+        .filter(AdminPasswordReset::user_id.eq(user_id))
+        .filter(AdminPasswordReset::used_at.is_null())
+        .get()
+        .await?
+    {
+        reset.delete().await?;
+    }
+
+    inertia::flash(
+        "status",
+        "Password changed. Other devices have been signed out.",
+    )?;
+    Ok(Redirect::to("/admin/security/").into_response())
+}

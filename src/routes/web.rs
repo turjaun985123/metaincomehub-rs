@@ -88,6 +88,12 @@ pub fn routes(route: &mut Router) {
         .middleware(Throttle::per_minute(10).bucket("admin-forgotten-password"));
     route.get("/admin/security/", admin_auth::security_page);
     route.post("/admin/security/recovery-telegram/", admin_auth::save_recovery_telegram);
+    // Change password (Security page): throttled like the login POST —
+    // it verifies the current password, so it is a guessing surface
+    // for anyone holding a live admin session.
+    route
+        .post("/admin/security/change-password/", admin_auth::change_password)
+        .middleware(Throttle::per_minute(10).bucket("admin-change-password"));
 
     // Custom admin panel (is_admin-gated inside the handlers). The
     // router is trailing-slash-insensitive, so the dashboard route
