@@ -1304,3 +1304,12 @@ buyer/seller, every hit reviewed in context):
 - No behaviour, route, or schema change. Earlier entries in
   this file that said "buyer DM" etc. were updated to the
   corrected terminology in the same sweep.
+- Evidence: HEAD `c4ba3cb` (sweep `b5a9cbe` + mask-assertion fix
+  `c4ba3cb`), CI run 48818471727 job-level — Rust ✓,
+  Rust (SQLite) ✓, Frontend ✓, Artifact ✓, Artifact SQLite ✓,
+  Security audit ✓, Dependency advisories ✗ (known npm item).
+  SQLite artifact sha256-verified, deploy-prepared at
+  `~/workspace/mih-host/app/metaincomehub-rs-sqlite-c4ba3cb/`
+  (.env carried from f979dea, live DB preserved untouched,
+  recover.sh repointed; migrations 000017 + 000018 still apply
+  on next start). Site left OFF per user order.
