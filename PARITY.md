@@ -1219,3 +1219,11 @@ except the realtime additions; no endpoint semantics changed.
 - Open user decisions from the report: D1 order-submit spawn vs
   inline Telegram send (reverses Workstream K), D2 Redis at PG
   hosting, D3 Reverb, D4 user-side realtime.
+- Evidence: HEAD `e9f679a`, CI run 48799513695 job-level — Rust ✓,
+  Rust (SQLite) ✓, Frontend ✓, Artifact ✓, Artifact SQLite ✓,
+  Security audit ✓, Dependency advisories ✗ (known npm item).
+  SQLite artifact sha256-verified, deploy-prepared at
+  `~/workspace/mih-host/app/metaincomehub-rs-sqlite-e9f679a/` (.env
+  carried with CACHE_STORE=memory, live DB preserved untouched,
+  recover.sh repointed; migration 000017 still pending next start).
+  Site left OFF per user order.
