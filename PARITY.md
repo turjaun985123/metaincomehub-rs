@@ -1111,3 +1111,64 @@ Admin / Instagram / broadcast / performance fixes from the
   outstanding reset codes are dropped — the same cleanup a
   completed reset performs. The forgotten-password flow, recovery
   ID form and login are untouched.
+
+## Audit open Mediums closed + change-password audit (2026-12-11)
+
+User order: fix the remaining open Medium findings from the
+2026-12-09 audit and audit the new change-password feature. No
+user-visible behaviour changes except where noted; the 8 audit
+decisions owed by the user were left untouched.
+
+- **B-M9** — coin token/hide toggles and the session toggle are
+  compare-and-swap flips (conditional update on the value read,
+  bounded retry); coin reorder runs read-validate-write in one
+  transaction with the coin rows locked. Concurrent clicks each
+  flip exactly once; concurrent reorders serialise.
+- **B-M10** — Telegram get-or-create creates user+profile in one
+  transaction, adopts a pre-existing orphan `tg_<id>` user, and a
+  unique-constraint loser re-reads the winner's profile instead of
+  500ing.
+- **B-M13** — webhook `update_id` dedup store
+  (`processed_telegram_updates`, migration 000017): claim before
+  processing, stamp on success, release on error so redelivery
+  retries; a duplicate of a completed update is acknowledged
+  without side effects, an in-flight duplicate gets 503 so
+  Telegram redelivers, stale claims (>5 min) can be taken over,
+  rows pruned after 7 days.
+- **P-M1 (remainder)** — all four Telegram media proxies (order
+  screenshot, coin photo, broadcast photo, work-method thumbnail)
+  stream chunk-by-chunk instead of buffering whole files, and the
+  resolved `getFile` path is cached server-side for 50 minutes
+  (keyed by a hash of token+file_id), so repeat views skip the
+  Bot API round-trip. Cache headers unchanged (screenshot private,
+  others public, 1h).
+- **P-M5** — cascade deletes are set-based in FK order with
+  chunked IN lists inside one transaction: coin delete,
+  coins delete-orders, submissions delete-except-last, and the
+  coin/session children replacement deletes.
+- **P-M7** — bulk order approve/cancel dispatches one
+  `NotifyOrderStatuses` queue job for the transitioned orders
+  instead of awaiting a Telegram round-trip per order in-request.
+  (The queue worker must be running for buyer DMs, as with
+  broadcasts — HOSTING.md already requires it.)
+- **D-M4** — `Referrer-Policy: strict-origin-when-cross-origin` on
+  web+api responses; HSTS `max-age=31536000` (no
+  includeSubDomains/preload) when the request arrived over HTTPS
+  directly or via `x-forwarded-proto`. Bare `/admin` now keeps
+  `X-Frame-Options: SAMEORIGIN` like `/admin/*`; Telegram
+  frame-ancestors on public pages unchanged.
+- **Change-password audit** — checked: admin-only (guest →
+  panel login, non-admin → 403), CSRF-protected (not one of the
+  two exempt routes), throttle 10/min keyed by authenticated user
+  (per-account guessing cap; lockout affects only this endpoint),
+  current-password error reveals nothing beyond the caller's own
+  account, session fingerprint behaviour (this device stays,
+  others out), bot sessions + reset codes dropped, recover.sh
+  insert-only seed (panel-changed password survives recovery;
+  fresh DB still seeds). Fixed: password length counted in
+  characters not bytes (a 4-character Bengali password previously
+  passed the 8-character rule — same fix in the reset flow),
+  >72-byte passwords rejected (bcrypt silently truncates),
+  new == current rejected, and verify+update+revocations are one
+  transaction with the user row locked and set-based revocation
+  deletes.

@@ -343,6 +343,25 @@ pub async fn forgotten_confirm(session: Session, request: Request) -> laravel::R
     Ok(Redirect::to("/admin/forgottenpassword/password/").into_response())
 }
 
+/// New-password rules shared by the reset flow and the Security
+/// page change form (change-password audit 2026-12-11): at least 8
+/// *characters* (the old byte count let a 4-character Bengali
+/// password pass), and at most 72 *bytes* — bcrypt silently ignores
+/// everything past 72 bytes, so longer passwords would be weaker
+/// than they look and two different long passwords could collide.
+fn new_password_error(password: &str, confirmation: &str) -> Option<&'static str> {
+    if password.chars().count() < 8 {
+        return Some("New password must be at least 8 characters.");
+    }
+    if password.len() > 72 {
+        return Some("New password must be at most 72 bytes long.");
+    }
+    if password != confirmation {
+        return Some("Passwords do not match.");
+    }
+    None
+}
+
 /// Page 2: new password only. Requires the session's confirmed-reset
 /// state; without it the visitor is bounced back to page 1.
 pub async fn forgotten_password_page(session: Session) -> laravel::Result<Response> {
@@ -376,12 +395,8 @@ pub async fn forgotten_password_set(session: Session, request: Request) -> larav
     let password = input.password.unwrap_or_default();
     let confirmation = input.password_confirmation.unwrap_or_default();
 
-    if password.len() < 8 {
-        inertia::flash("error", "New password must be at least 8 characters.")?;
-        return Ok(Redirect::to("/admin/forgottenpassword/password/").into_response());
-    }
-    if password != confirmation {
-        inertia::flash("error", "Passwords do not match.")?;
+    if let Some(error) = new_password_error(&password, &confirmation) {
+        inertia::flash("error", error)?;
         return Ok(Redirect::to("/admin/forgottenpassword/password/").into_response());
     }
 
@@ -500,6 +515,15 @@ pub struct ChangePasswordInput {
 /// fingerprint check on its next request). Bot admin sessions and
 /// any outstanding reset codes are dropped, exactly as a completed
 /// reset drops them.
+///
+/// Audit 2026-12-11 hardening: the verify + update + revocations run
+/// in one transaction with the user row locked, so two concurrent
+/// change requests cannot both verify the old password and silently
+/// overwrite each other, and a failure mid-way cannot leave the
+/// password changed but bot sessions/reset codes alive. Revocations
+/// are set-based deletes. The route throttle (10/min) is keyed by
+/// the authenticated user, so guessing is capped per account and a
+/// lockout can only ever affect this endpoint for that admin.
 pub async fn change_password(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
     let Some(user) = auth.user().await? else {
         return Ok(Redirect::to("/admin/login/").into_response());
@@ -515,40 +539,45 @@ pub async fn change_password(auth: Auth<User>, request: Request) -> laravel::Res
     let current_password = input.current_password.unwrap_or_default();
     let password = input.password.unwrap_or_default();
     let confirmation = input.password_confirmation.unwrap_or_default();
+    let user_id = user.id;
 
-    if !laravel::hash::check(&current_password, &user.password).await {
-        inertia::flash("error", "Current password is incorrect.")?;
-        return Ok(Redirect::to("/admin/security/").into_response());
-    }
-    if password.len() < 8 {
-        inertia::flash("error", "New password must be at least 8 characters.")?;
-        return Ok(Redirect::to("/admin/security/").into_response());
-    }
-    if password != confirmation {
-        inertia::flash("error", "Passwords do not match.")?;
-        return Ok(Redirect::to("/admin/security/").into_response());
-    }
+    laravel::db::transaction_with_attempts(3, async |_tx| {
+        let locked = User::query()
+            .filter(User::id.eq(user_id))
+            .lock_for_update()
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(403))?;
+        if !locked.is_admin {
+            return Err(laravel::abort(403));
+        }
+        if !laravel::hash::check(&current_password, &locked.password).await {
+            inertia::flash("error", "Current password is incorrect.")?;
+            return Ok(Redirect::to("/admin/security/").into_response());
+        }
+        if let Some(error) = new_password_error(&password, &confirmation) {
+            inertia::flash("error", error)?;
+            return Ok(Redirect::to("/admin/security/").into_response());
+        }
+        if password == current_password {
+            inertia::flash("error", "New password must be different from the current password.")?;
+            return Ok(Redirect::to("/admin/security/").into_response());
+        }
 
-    let new_password: laravel::hash::Password = password.as_str().into();
-    auth.update_password(&new_password).await?;
+        auth.update_password(&password).await?;
 
-    let user_id = user.id as i64;
-    for bot_session in BotAdminSession::query()
-        .filter(BotAdminSession::user_id.eq(user_id))
-        .get()
-        .await?
-    {
-        bot_session.delete().await?;
-    }
-    for reset in AdminPasswordReset::query()
-        .filter(AdminPasswordReset::user_id.eq(user_id))
-        .filter(AdminPasswordReset::used_at.is_null())
-        .get()
-        .await?
-    {
-        reset.delete().await?;
-    }
+        BotAdminSession::query()
+            .filter(BotAdminSession::user_id.eq(user_id as i64))
+            .delete()
+            .await?;
+        AdminPasswordReset::query()
+            .filter(AdminPasswordReset::user_id.eq(user_id as i64))
+            .filter(AdminPasswordReset::used_at.is_null())
+            .delete()
+            .await?;
 
-    inertia::flash("status", "Password changed. Other devices have been signed out.")?;
-    Ok(Redirect::to("/admin/security/").into_response())
+        inertia::flash("status", "Password changed. Other devices have been signed out.")?;
+        Ok(Redirect::to("/admin/security/").into_response())
+    })
+    .await
 }

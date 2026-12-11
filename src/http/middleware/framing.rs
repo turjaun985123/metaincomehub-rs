@@ -17,12 +17,43 @@ use laravel::http::{HeaderValue, Next, Request, Response, middleware};
 pub async fn telegram_framing(request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path().to_string();
     let mut response = next.run(request).await;
-    if !path.starts_with("/admin/") {
+    // Bare `/admin` is the dashboard too (trailing-slash-insensitive
+    // router) — it keeps SAMEORIGIN like every /admin/* page.
+    if path != "/admin" && !path.starts_with("/admin/") {
         let headers = response.headers_mut();
         headers.remove("x-frame-options");
         headers.insert(
             "content-security-policy",
             HeaderValue::from_static("frame-ancestors https://web.telegram.org https://*.telegram.org 'self'"),
+        );
+    }
+    Ok(response)
+}
+
+/// Audit D-M4: the framework's `SecurityHeaders` sets only
+/// X-Frame-Options + nosniff. Add Referrer-Policy everywhere and
+/// HSTS whenever the request arrived over HTTPS (directly, or via a
+/// TLS-terminating tunnel/proxy that reports `x-forwarded-proto` —
+/// a spoofed header can only pin HSTS on the spoofer's own response,
+/// and browsers ignore HSTS received over plain HTTP anyway).
+/// No `includeSubDomains`/preload: the public hostname is a tunnel
+/// domain today, and pinning subdomains is the operator's call.
+#[middleware]
+pub async fn extra_security_headers(request: Request, next: Next) -> laravel::Result<Response> {
+    let secure = request.is_secure()
+        || request
+            .header("x-forwarded-proto")
+            .is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        "referrer-policy",
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    if secure {
+        headers.insert(
+            "strict-transport-security",
+            HeaderValue::from_static("max-age=31536000"),
         );
     }
     Ok(response)

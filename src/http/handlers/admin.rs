@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::config::services::Telegram;
+use crate::jobs::notify_order_statuses::NotifyOrderStatuses;
 use crate::jobs::send_broadcast::SendBroadcast;
 use crate::models::{Broadcast, BroadcastDelivery, Coin, TelegramProfile, User};
 use crate::services::{broadcast, telegram};
@@ -642,12 +643,9 @@ pub async fn order_quick_action(
 }
 
 /// Bulk approve/cancel for selected orders (source OrderAdmin actions);
-/// every transitioned order notifies its buyer.
-pub async fn orders_bulk(
-    user: Authenticated<User>,
-    telegram_config: Section<crate::config::services::Telegram>,
-    request: Request,
-) -> laravel::Result<Response> {
+/// every transitioned order notifies its buyer — via the queue (audit
+/// P-M7), so the request never waits on per-order Telegram round-trips.
+pub async fn orders_bulk(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
     require_admin(&user)?;
     let Some(data) = body_json(&request) else {
         return Ok(admin_json(400, json!({ "ok": false, "error": "Invalid JSON" })));
@@ -664,22 +662,25 @@ pub async fn orders_bulk(
     // Only PENDING orders transition (audit B-H2); the reported count
     // is the number actually transitioned, and only those buyers are
     // notified.
-    let mut updated = 0;
+    let mut transitioned: Vec<i64> = Vec::new();
     for id in ids {
-        if let Some(mut order) = crate::models::Order::find(id).await? {
-            let flipped = update!(crate::models::Order::query()
-                .filter(crate::models::Order::id.eq(order.id))
-                .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_PENDING.to_string())) {
-                status: new_status.to_string(),
-            })
-            .await?;
-            if flipped == 0 {
-                continue;
-            }
-            order.status = new_status.to_string();
-            let _ = crate::services::telegram::notify_order_status(telegram_config.bot_token(), &order).await;
-            updated += 1;
+        let flipped = update!(crate::models::Order::query()
+            .filter(crate::models::Order::id.eq(id))
+            .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_PENDING.to_string())) {
+            status: new_status.to_string(),
+        })
+        .await?;
+        if flipped > 0 {
+            transitioned.push(id);
         }
+    }
+    let updated = transitioned.len();
+    if !transitioned.is_empty() {
+        NotifyOrderStatuses {
+            order_ids: transitioned,
+        }
+        .dispatch()
+        .await?;
     }
     Ok(admin_json(200, json!({ "ok": true, "updated": updated })))
 }
@@ -868,20 +869,16 @@ async fn save_coin_children(
     receivers: &[serde_json::Value],
 ) -> laravel::Result<()> {
     // Replace tiers + receivers wholesale (inline-editing semantics).
-    for tier in crate::models::PriceTier::query()
+    // Set-based deletes (audit P-M5): one statement each, not one
+    // DELETE per row.
+    crate::models::PriceTier::query()
         .filter(crate::models::PriceTier::coin_id.eq(coin_id))
-        .get()
-        .await?
-    {
-        tier.delete().await?;
-    }
-    for receiver in crate::models::ReceiverAccount::query()
+        .delete()
+        .await?;
+    crate::models::ReceiverAccount::query()
         .filter(crate::models::ReceiverAccount::coin_id.eq(coin_id))
-        .get()
-        .await?
-    {
-        receiver.delete().await?;
-    }
+        .delete()
+        .await?;
     for (min_amount, max_amount, price_per_k) in tiers {
         create!(crate::models::PriceTier {
             coin_id,
@@ -988,57 +985,85 @@ pub async fn coin_update(
 }
 
 /// Delete a coin and, mirroring Django's CASCADE, its tiers, receivers,
-/// orders and order payments.
+/// orders and order payments. Set-based deletes in FK order (audit
+/// P-M5), chunked so the IN lists stay under SQLite's variable limit;
+/// the whole cascade is one transaction.
 pub async fn coin_delete(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     require_admin(&user)?;
     let coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    let orders = crate::models::Order::query()
-        .filter(crate::models::Order::coin_id.eq(id))
-        .get()
-        .await?;
-    for order in orders {
-        for payment in crate::models::OrderPayment::query()
-            .filter(crate::models::OrderPayment::order_id.eq(order.id))
-            .get()
-            .await?
-        {
-            payment.delete().await?;
+    laravel::db::transaction(async |_tx| {
+        let order_ids: Vec<i64> = crate::models::Order::query()
+            .filter(crate::models::Order::coin_id.eq(id))
+            .pluck(crate::models::Order::id)
+            .await?;
+        for chunk in order_ids.chunks(500) {
+            crate::models::OrderPayment::query()
+                .filter(crate::models::OrderPayment::order_id.is_in(chunk))
+                .delete()
+                .await?;
         }
-        order.delete().await?;
-    }
-    save_coin_children(id, &[], &[]).await?;
-    coin.delete().await?;
+        crate::models::Order::query()
+            .filter(crate::models::Order::coin_id.eq(id))
+            .delete()
+            .await?;
+        save_coin_children(id, &[], &[]).await?;
+        coin.clone().delete().await?;
+        Ok(())
+    })
+    .await?;
     inertia::flash("status", "Coin deleted.")?;
     Ok(Redirect::to("/admin/coins/").into_response())
 }
 
 /// Source toggle-sender-token AJAX view: POST → {ok, value, label}.
+/// Audit B-M9: the flip is a compare-and-swap — the conditional
+/// update only lands if the stored value is still the one read, so
+/// two concurrent clicks each flip exactly once instead of both
+/// writing the same value.
 pub async fn coin_toggle_sender_token(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     require_admin(&user)?;
-    let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    let value = !coin.require_sender_token;
-    let label = if coin.sender_token_label.is_empty() {
-        "Sender Token".to_string()
-    } else {
-        coin.sender_token_label.clone()
-    };
-    update!(coin {
-        require_sender_token: value
-    })
-    .await?;
-    Ok(admin_json(200, json!({ "ok": true, "value": value, "label": label })))
+    for _ in 0..5 {
+        let coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+        let value = !coin.require_sender_token;
+        let label = if coin.sender_token_label.is_empty() {
+            "Sender Token".to_string()
+        } else {
+            coin.sender_token_label.clone()
+        };
+        let flipped = update!(Coin::query()
+            .filter(Coin::id.eq(id))
+            .filter(Coin::require_sender_token.eq(coin.require_sender_token)) {
+            require_sender_token: value,
+        })
+        .await?;
+        if flipped > 0 {
+            return Ok(admin_json(200, json!({ "ok": true, "value": value, "label": label })));
+        }
+    }
+    Ok(admin_json(409, json!({ "ok": false, "error": "Coin changed — try again" })))
 }
 
 /// Hide coin toggle (user order 2026-12-09), mirroring the
 /// toggle-sender-token AJAX pattern: POST → {ok, value}. A hidden coin
 /// leaves the public site entirely (like an inactive coin) and moves
 /// to the admin list's "Hidden coins" section until unhidden.
+/// Compare-and-swap flip (audit B-M9), same as the token toggle.
 pub async fn coin_toggle_hidden(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     require_admin(&user)?;
-    let mut coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    let value = !coin.is_hidden;
-    update!(coin { is_hidden: value }).await?;
-    Ok(admin_json(200, json!({ "ok": true, "value": value })))
+    for _ in 0..5 {
+        let coin = Coin::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+        let value = !coin.is_hidden;
+        let flipped = update!(Coin::query()
+            .filter(Coin::id.eq(id))
+            .filter(Coin::is_hidden.eq(coin.is_hidden)) {
+            is_hidden: value,
+        })
+        .await?;
+        if flipped > 0 {
+            return Ok(admin_json(200, json!({ "ok": true, "value": value })));
+        }
+    }
+    Ok(admin_json(409, json!({ "ok": false, "error": "Coin changed — try again" })))
 }
 
 /// List-page reorder (user order 2026-12-09): POST JSON
@@ -1057,52 +1082,62 @@ pub async fn coin_reorder(user: Authenticated<User>, request: Request) -> larave
         .map(|items| items.iter().filter_map(|v| v.as_i64()).collect())
         .unwrap_or_default();
 
-    let mut all = Coin::query().order_by(Coin::order.asc()).get().await?;
-    // Deterministic merge base even if two coins share an order value.
-    all.sort_by_key(|coin| (coin.order, coin.id));
+    // Audit B-M9: read-validate-write in ONE transaction with the
+    // coin rows locked, so two concurrent reorders serialise instead
+    // of interleaving into an order neither admin chose. (SQLite has
+    // no row locks; its single writer plus transaction retries give
+    // the same serialisation.)
+    laravel::db::transaction_with_attempts(3, async |_tx| {
+        let mut all = Coin::query()
+            .order_by(Coin::order.asc())
+            .lock_for_update()
+            .get()
+            .await?;
+        // Deterministic merge base even if two coins share an order value.
+        all.sort_by_key(|coin| (coin.order, coin.id));
 
-    let visible_ids: Vec<i64> = all.iter().filter(|coin| !coin.is_hidden).map(|coin| coin.id).collect();
-    let mut submitted_sorted = submitted.clone();
-    submitted_sorted.sort_unstable();
-    let mut visible_sorted = visible_ids.clone();
-    visible_sorted.sort_unstable();
-    if submitted_sorted != visible_sorted {
-        return Ok(admin_json(
-            200,
-            json!({ "ok": false, "error": "Coin list changed — reload and try again" }),
-        ));
-    }
+        let visible_ids: Vec<i64> = all.iter().filter(|coin| !coin.is_hidden).map(|coin| coin.id).collect();
+        let mut submitted_sorted = submitted.clone();
+        submitted_sorted.sort_unstable();
+        let mut visible_sorted = visible_ids.clone();
+        visible_sorted.sort_unstable();
+        if submitted_sorted != visible_sorted {
+            return Ok(admin_json(
+                200,
+                json!({ "ok": false, "error": "Coin list changed — reload and try again" }),
+            ));
+        }
 
-    let mut next = submitted.iter();
-    let merged: Vec<i64> = all
-        .iter()
-        .map(|coin| {
-            if coin.is_hidden {
-                coin.id
-            } else {
-                *next.next().expect("visible counts checked")
-            }
-        })
-        .collect();
+        let mut next = submitted.iter();
+        let merged: Vec<i64> = all
+            .iter()
+            .map(|coin| {
+                if coin.is_hidden {
+                    coin.id
+                } else {
+                    *next.next().expect("visible counts checked")
+                }
+            })
+            .collect();
 
-    let changes: Vec<(i64, i64)> = merged
-        .iter()
-        .enumerate()
-        .filter_map(|(position, coin_id)| {
-            let coin = all.iter().find(|coin| coin.id == *coin_id)?;
+        for (position, coin_id) in merged.iter().enumerate() {
+            let coin = all.iter().find(|coin| coin.id == *coin_id).expect("merged from all");
             let new_order = position as i64;
-            (coin.order != new_order).then_some((coin.id, new_order))
-        })
-        .collect();
-    for (coin_id, new_order) in changes {
-        let mut coin = Coin::find(coin_id).await?.ok_or_else(|| laravel::abort(404))?;
-        update!(coin { order: new_order }).await?;
-    }
-    Ok(admin_json(200, json!({ "ok": true })))
+            if coin.order != new_order {
+                update!(Coin::query().filter(Coin::id.eq(*coin_id)) {
+                    order: new_order,
+                })
+                .await?;
+            }
+        }
+        Ok(admin_json(200, json!({ "ok": true })))
+    })
+    .await
 }
 
 /// Source CoinAdmin bulk actions: delete every approved (or cancelled)
-/// order of the selected coins.
+/// order of the selected coins. Set-based deletes in FK order (audit
+/// P-M5), chunked IN lists, one transaction.
 pub async fn coins_delete_orders(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
     require_admin(&user)?;
     let Some(data) = body_json(&request) else {
@@ -1116,25 +1151,31 @@ pub async fn coins_delete_orders(user: Authenticated<User>, request: Request) ->
         .as_array()
         .map(|items| items.iter().filter_map(|v| v.as_i64()).collect())
         .unwrap_or_default();
-    let mut deleted = 0;
-    for coin_id in &coin_ids {
-        let orders = crate::models::Order::query()
-            .filter(crate::models::Order::coin_id.eq(*coin_id))
-            .filter(crate::models::Order::status.eq(status.clone()))
-            .get()
-            .await?;
-        for order in orders {
-            for payment in crate::models::OrderPayment::query()
-                .filter(crate::models::OrderPayment::order_id.eq(order.id))
-                .get()
-                .await?
-            {
-                payment.delete().await?;
-            }
-            order.delete().await?;
-            deleted += 1;
+    let deleted = laravel::db::transaction(async |_tx| {
+        let mut order_ids: Vec<i64> = Vec::new();
+        for chunk in coin_ids.chunks(500) {
+            order_ids.extend(
+                crate::models::Order::query()
+                    .filter(crate::models::Order::coin_id.is_in(chunk))
+                    .filter(crate::models::Order::status.eq(status.clone()))
+                    .pluck(crate::models::Order::id)
+                    .await?,
+            );
         }
-    }
+        let mut deleted = 0;
+        for chunk in order_ids.chunks(500) {
+            crate::models::OrderPayment::query()
+                .filter(crate::models::OrderPayment::order_id.is_in(chunk))
+                .delete()
+                .await?;
+            deleted += crate::models::Order::query()
+                .filter(crate::models::Order::id.is_in(chunk))
+                .delete()
+                .await?;
+        }
+        Ok(deleted)
+    })
+    .await?;
     Ok(admin_json(
         200,
         json!({ "ok": true, "deleted": deleted, "coins": coin_ids.len() }),

@@ -16,5 +16,5 @@ pub use submission::{
     ProcessedReport, SessionColumn, SessionPricingTier, Submission, SubmissionLine, SubmissionPayment,
     SubmissionSession,
 };
-pub use telegram::{BotStartMessage, TelegramProfile};
+pub use telegram::{BotStartMessage, ProcessedTelegramUpdate, TelegramProfile};
 pub use user::{AdminPasswordReset, User, UserFactory};

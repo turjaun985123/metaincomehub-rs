@@ -78,3 +78,17 @@ impl BotStartMessage {
         "Welcome to MetaIncomeHub! 🚀\n\nEarn money by completing simple tasks and submitting your work."
     }
 }
+
+/// Webhook dedup store (audit B-M13): one row per Telegram
+/// `update_id` the webhook has claimed. `completed_at` is stamped
+/// only after the update processed successfully; a claim without it
+/// is either still in flight or was abandoned by a crash (stale
+/// claims are taken over by a later redelivery).
+#[model]
+pub struct ProcessedTelegramUpdate {
+    pub id: i64,
+    pub update_id: i64,
+    pub completed_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}

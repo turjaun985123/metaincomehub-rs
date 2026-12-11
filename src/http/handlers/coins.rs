@@ -679,17 +679,13 @@ pub async fn screenshot_proxy(
         return Err(laravel::abort(404));
     }
     let bot_token = bot_token_for_order(&order, telegram_config.bot_token());
-    let file_path = telegram::get_file_path(&bot_token, &order.screenshot_telegram_file_id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let (bytes, content_type) = telegram::download_file(&bot_token, &file_path)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
     // Audit P-M1: screenshots are private — cache privately for an
-    // hour (the public coin/broadcast proxies use `public`).
-    Ok(Response::new(bytes)
-        .with_header("content-type", content_type)
-        .with_header("cache-control", "private, max-age=3600"))
+    // hour (the public coin/broadcast proxies use `public`). The
+    // bytes stream through; the resolved file path is cached
+    // server-side so repeat views skip the getFile round-trip.
+    telegram::proxy_file(&bot_token, &order.screenshot_telegram_file_id, "private, max-age=3600")
+        .await?
+        .ok_or_else(|| laravel::abort(404))
 }
 
 /// Coin photo proxy (user order 2026-12-09): coin photos live on
@@ -711,15 +707,9 @@ pub async fn coin_photo_proxy(
     if bot_token.is_empty() {
         return Err(laravel::abort(404));
     }
-    let file_path = telegram::get_file_path(bot_token, file_id)
+    telegram::proxy_file(bot_token, file_id, "public, max-age=3600")
         .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let (bytes, content_type) = telegram::download_file(bot_token, &file_path)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    Ok(Response::new(bytes)
-        .with_header("content-type", content_type)
-        .with_header("cache-control", "public, max-age=3600"))
+        .ok_or_else(|| laravel::abort(404))
 }
 
 /// Broadcast photo proxy (workstream J): same token-safe pattern as the
@@ -739,15 +729,9 @@ pub async fn broadcast_photo_proxy(
     if bot_token.is_empty() {
         return Err(laravel::abort(404));
     }
-    let file_path = telegram::get_file_path(bot_token, file_id)
+    telegram::proxy_file(bot_token, file_id, "public, max-age=3600")
         .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let (bytes, content_type) = telegram::download_file(bot_token, &file_path)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    Ok(Response::new(bytes)
-        .with_header("content-type", content_type)
-        .with_header("cache-control", "public, max-age=3600"))
+        .ok_or_else(|| laravel::abort(404))
 }
 
 /// Source `telegram_webhook` (CSRF-exempt): secret-header verify, /start on
@@ -784,6 +768,50 @@ pub async fn webhook(telegram_config: Section<Telegram>, request: Request) -> la
     let Ok(data) = serde_json::from_slice::<serde_json::Value>(raw) else {
         return Ok(json_response(400, json!({ "ok": false })));
     };
+
+    // Audit B-M13: Telegram delivers at-least-once — claim the
+    // update_id before any side effect so a redelivery of a
+    // completed update runs nothing twice. Updates without an
+    // update_id (never sent by Telegram itself) process as before.
+    let update_id = data["update_id"].as_i64();
+    if let Some(update_id) = update_id {
+        match telegram::claim_telegram_update(update_id).await? {
+            telegram::UpdateClaim::Claimed => {}
+            telegram::UpdateClaim::Duplicate => {
+                return Ok(json_response(200, json!({ "ok": true })));
+            }
+            telegram::UpdateClaim::InFlight => {
+                // Another request owns this update; a non-200 makes
+                // Telegram redeliver once that owner settles.
+                return Ok(json_response(503, json!({ "ok": false })));
+            }
+        }
+    }
+
+    let result = process_webhook_update(&telegram_config, &data).await;
+    if let Some(update_id) = update_id {
+        match &result {
+            Ok(_) => {
+                if let Err(error) = telegram::complete_telegram_update(update_id).await {
+                    tracing::error!(%error, update_id, "failed to stamp webhook update completed");
+                }
+            }
+            Err(_) => {
+                // Release the claim so the redelivery retries the
+                // update instead of being deduped away.
+                if let Err(error) = telegram::release_telegram_update(update_id).await {
+                    tracing::error!(%error, update_id, "failed to release webhook update claim");
+                }
+            }
+        }
+    }
+    result
+}
+
+async fn process_webhook_update(
+    telegram_config: &Section<Telegram>,
+    data: &serde_json::Value,
+) -> laravel::Result<Response> {
 
     let bot_token = telegram_config.bot_token();
 

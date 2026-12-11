@@ -2,14 +2,15 @@
 //! `coins/telegram_bot.py` and `coins/telegram_webhook.py` (source behaviour).
 
 use hmac::{Hmac, Mac};
-use laravel::http::client;
+use laravel::http::{IntoResponse, Response, Streamed, client};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
-use laravel::time::Dates;
+use laravel::stream::TryStreamExt;
+use laravel::time::{Dates, ToSpan};
 use serde::Deserialize;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
-use crate::models::{BotStartMessage, TelegramProfile, User};
+use crate::models::{BotStartMessage, ProcessedTelegramUpdate, TelegramProfile, User};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -122,40 +123,16 @@ pub fn verify_init_data(init_data: &str, bot_token: &str, now_unix: i64) -> Opti
 /// Source `get_or_create_telegram_user`: Django user `tg_<id>` with an
 /// unusable password maps to a framework user with the synthetic email
 /// `tg_<id>@telegram.local` and a random (never used) password.
+///
+/// Audit B-M10: first contact can race itself (Mini App login and
+/// /start at the same moment). Creation now runs in one transaction
+/// (no orphan user row if the profile insert loses), a pre-existing
+/// orphan `tg_<id>` user is adopted instead of colliding with it, and
+/// a unique-constraint loser re-reads the winner's profile instead of
+/// returning a 500.
 pub async fn get_or_create_telegram_user(data: &TelegramUserData) -> laravel::Result<(User, TelegramProfile, bool)> {
-    if let Some(profile) = TelegramProfile::query()
-        .filter(TelegramProfile::telegram_id.eq(data.id))
-        .first()
-        .await?
-    {
-        let user = User::find(profile.user_id as u64)
-            .await?
-            .ok_or_else(|| laravel::Error::msg("telegram profile without user"))?;
-
-        let mut profile = profile;
-        // Interacting with the bot (WebApp login or /start) proves the user
-        // is not blocking it, so a stale `bot_blocked` flag is cleared and
-        // broadcasts reach them again. Ban fields are never touched here —
-        // a banned user stays banned.
-        let changed = profile.username != data.username
-            || profile.first_name != data.first_name
-            || profile.last_name != data.last_name
-            || profile.language_code != data.language_code
-            || profile.is_premium != data.is_premium
-            || profile.bot_blocked;
-        if changed {
-            update!(profile {
-                username: data.username.clone(),
-                first_name: data.first_name.clone(),
-                last_name: data.last_name.clone(),
-                language_code: data.language_code.clone(),
-                is_premium: data.is_premium,
-                bot_blocked: false,
-            })
-            .await?;
-            profile.bot_blocked = false;
-        }
-        return Ok((user, profile, false));
+    if let Some(profile) = find_profile(data.id).await? {
+        return refresh_existing_profile(data, profile).await;
     }
 
     let name = if !data.first_name.is_empty() {
@@ -165,26 +142,98 @@ pub async fn get_or_create_telegram_user(data: &TelegramUserData) -> laravel::Re
     } else {
         format!("tg:{}", data.id)
     };
+    let email = format!("tg_{}@telegram.local", data.id);
 
-    let user = create!(User {
-        name,
-        email: format!("tg_{}@telegram.local", data.id),
-        password: laravel::str::random(48),
+    let created = laravel::db::transaction_with_attempts(3, async |_tx| {
+        // Re-check inside the transaction: a concurrent first contact
+        // may have committed while this request was on its way here.
+        if let Some(profile) = find_profile(data.id).await? {
+            let user = User::find(profile.user_id as u64)
+                .await?
+                .ok_or_else(|| laravel::Error::msg("telegram profile without user"))?;
+            return Ok((user, profile, false));
+        }
+        // Adopt an orphan synthetic user (left by the pre-fix race)
+        // rather than failing on its unique email forever.
+        let user = match User::query().filter(User::email.eq(email.clone())).first().await? {
+            Some(user) => user,
+            None => {
+                create!(User {
+                    name: name.clone(),
+                    email: email.clone(),
+                    password: laravel::str::random(48),
+                })
+                .await?
+            }
+        };
+        let profile = create!(TelegramProfile {
+            user_id: user.id as i64,
+            telegram_id: data.id,
+            username: data.username.clone(),
+            first_name: data.first_name.clone(),
+            last_name: data.last_name.clone(),
+            language_code: data.language_code.clone(),
+            is_premium: data.is_premium,
+        })
+        .await?;
+        Ok((user, profile, true))
     })
-    .await?;
+    .await;
 
-    let profile = create!(TelegramProfile {
-        user_id: user.id as i64,
-        telegram_id: data.id,
-        username: data.username.clone(),
-        first_name: data.first_name.clone(),
-        last_name: data.last_name.clone(),
-        language_code: data.language_code.clone(),
-        is_premium: data.is_premium,
-    })
-    .await?;
+    match created {
+        Ok(result) => Ok(result),
+        Err(error) if laravel::db::is_unique_violation(&error) => {
+            // Lost the race: the winner's rows are committed (a unique
+            // violation only surfaces once the competing transaction
+            // settles), so answer with the winner instead of a 500.
+            match find_profile(data.id).await? {
+                Some(profile) => refresh_existing_profile(data, profile).await,
+                None => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
 
-    Ok((user, profile, true))
+async fn find_profile(telegram_id: i64) -> laravel::Result<Option<TelegramProfile>> {
+    TelegramProfile::query()
+        .filter(TelegramProfile::telegram_id.eq(telegram_id))
+        .first()
+        .await
+}
+
+async fn refresh_existing_profile(
+    data: &TelegramUserData,
+    profile: TelegramProfile,
+) -> laravel::Result<(User, TelegramProfile, bool)> {
+    let user = User::find(profile.user_id as u64)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("telegram profile without user"))?;
+
+    let mut profile = profile;
+    // Interacting with the bot (WebApp login or /start) proves the user
+    // is not blocking it, so a stale `bot_blocked` flag is cleared and
+    // broadcasts reach them again. Ban fields are never touched here —
+    // a banned user stays banned.
+    let changed = profile.username != data.username
+        || profile.first_name != data.first_name
+        || profile.last_name != data.last_name
+        || profile.language_code != data.language_code
+        || profile.is_premium != data.is_premium
+        || profile.bot_blocked;
+    if changed {
+        update!(profile {
+            username: data.username.clone(),
+            first_name: data.first_name.clone(),
+            last_name: data.last_name.clone(),
+            language_code: data.language_code.clone(),
+            is_premium: data.is_premium,
+            bot_blocked: false,
+        })
+        .await?;
+        profile.bot_blocked = false;
+    }
+    Ok((user, profile, false))
 }
 
 /// User-ordered deviation (2026-12-09, see PARITY.md): the source's
@@ -983,19 +1032,157 @@ pub async fn get_file_path(bot_token: &str, file_id: &str) -> laravel::Result<Op
         .map(str::to_string))
 }
 
-/// Download a Telegram file by path (source screenshot/thumbnail proxies).
-/// Returns (bytes, content-type).
-pub async fn download_file(bot_token: &str, file_path: &str) -> laravel::Result<Option<(Vec<u8>, String)>> {
-    if bot_token.is_empty() {
+/// Audit P-M1 (remainder): `getFile` paths stay valid for about an
+/// hour, yet every proxy view paid a fresh Bot API round-trip before
+/// the download could even start. Cache the resolved path for
+/// 50 minutes (keyed by a hash of token + file_id — neither value is
+/// stored), so repeat views go straight to the download. Cache
+/// failures degrade to the old behaviour, never to an error page.
+async fn resolve_file_path(bot_token: &str, file_id: &str) -> laravel::Result<Option<String>> {
+    let digest = Sha256::digest(format!("{bot_token}:{file_id}").as_bytes());
+    let key = format!("telegram-file-path:{}", hex_encode(&digest));
+    if let Ok(Some(path)) = laravel::cache::get::<String>(&key).await {
+        return Ok(Some(path));
+    }
+    let path = get_file_path(bot_token, file_id).await?;
+    if let Some(path) = &path {
+        let _ = laravel::cache::put(&key, path.clone(), 50.minutes()).await;
+    }
+    Ok(path)
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Stream a Telegram file to the browser (audit P-M1): resolves the
+/// (cached) file path, then pipes the download chunk-by-chunk
+/// instead of buffering the whole file in memory. The bot token and
+/// the `api.telegram.org/file/bot…` URL never reach the browser.
+/// `None` = Telegram has no such file (callers answer 404).
+pub async fn proxy_file(
+    bot_token: &str,
+    file_id: &str,
+    cache_control: &str,
+) -> laravel::Result<Option<Response>> {
+    if bot_token.is_empty() || file_id.is_empty() {
         return Ok(None);
     }
+    let Some(file_path) = resolve_file_path(bot_token, file_id).await? else {
+        return Ok(None);
+    };
     let url = format!("https://api.telegram.org/file/bot{bot_token}/{file_path}");
-    let response = client::get(&url).await?;
+    let response = client::get(&url).stream().await?;
     if !response.successful() {
         return Ok(None);
     }
     let content_type = response.header("content-type").unwrap_or("image/jpeg").to_string();
-    Ok(Some((response.bytes().to_vec(), content_type)))
+    let streamed = Streamed::channel(async move |sender| {
+        let mut chunks = response.chunks();
+        while let Some(chunk) = chunks.try_next().await? {
+            sender.send(chunk).await?;
+        }
+        Ok(())
+    })
+    .content_type(content_type)
+    .with_header("cache-control", cache_control.to_string());
+    Ok(Some(streamed.into_response()))
+}
+
+// ── Webhook update deduplication (audit B-M13) ─────────────────────
+
+/// Outcome of claiming a Telegram `update_id` before processing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UpdateClaim {
+    /// This request owns the update and must process it.
+    Claimed,
+    /// The update already completed — acknowledge, run nothing.
+    Duplicate,
+    /// Another request is processing it right now — answer non-200
+    /// so Telegram redelivers after the owner settles.
+    InFlight,
+}
+
+/// How long an uncompleted claim may sit before a redelivery may
+/// take it over (the owner crashed mid-processing).
+const UPDATE_CLAIM_STALE_MINUTES: i64 = 5;
+/// Completed dedup rows are kept this long, then pruned on claim.
+const UPDATE_DEDUP_RETENTION_DAYS: i64 = 7;
+
+pub async fn claim_telegram_update(update_id: i64) -> laravel::Result<UpdateClaim> {
+    let prune_before: laravel::time::Timestamp =
+        (laravel::now() - UPDATE_DEDUP_RETENTION_DAYS.days()).into();
+    let _ = ProcessedTelegramUpdate::query()
+        .filter(ProcessedTelegramUpdate::created_at.lt(prune_before))
+        .delete()
+        .await;
+
+    match create!(ProcessedTelegramUpdate {
+        update_id,
+        completed_at: None,
+    })
+    .await
+    {
+        Ok(_) => Ok(UpdateClaim::Claimed),
+        Err(error) if laravel::db::is_unique_violation(&error) => {
+            let Some(existing) = ProcessedTelegramUpdate::query()
+                .filter(ProcessedTelegramUpdate::update_id.eq(update_id))
+                .first()
+                .await?
+            else {
+                // The row vanished between the failed insert and the
+                // re-read (owner released it after an error) — let
+                // Telegram redeliver rather than guess.
+                return Ok(UpdateClaim::InFlight);
+            };
+            if existing.completed_at.is_some() {
+                return Ok(UpdateClaim::Duplicate);
+            }
+            // Stale-claim takeover, conditional so two redeliveries
+            // cannot both win it.
+            let stale_before: laravel::time::Timestamp =
+                (laravel::now() - UPDATE_CLAIM_STALE_MINUTES.minutes()).into();
+            let taken = update!(ProcessedTelegramUpdate::query()
+                .filter(ProcessedTelegramUpdate::id.eq(existing.id))
+                .filter(ProcessedTelegramUpdate::completed_at.is_null())
+                .filter(ProcessedTelegramUpdate::updated_at.lt(stale_before)) {
+                updated_at: now_stamp(),
+            })
+            .await?;
+            if taken > 0 {
+                Ok(UpdateClaim::Claimed)
+            } else {
+                Ok(UpdateClaim::InFlight)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn now_stamp() -> laravel::time::Timestamp {
+    laravel::now().into()
+}
+
+/// Stamp a claimed update completed; later redeliveries are
+/// acknowledged without re-running side effects.
+pub async fn complete_telegram_update(update_id: i64) -> laravel::Result<()> {
+    update!(ProcessedTelegramUpdate::query()
+        .filter(ProcessedTelegramUpdate::update_id.eq(update_id)) {
+        completed_at: Some(now_stamp()),
+    })
+    .await?;
+    Ok(())
+}
+
+/// Release a claim after a processing error so Telegram's
+/// redelivery can retry the update instead of being deduped away.
+pub async fn release_telegram_update(update_id: i64) -> laravel::Result<()> {
+    ProcessedTelegramUpdate::query()
+        .filter(ProcessedTelegramUpdate::update_id.eq(update_id))
+        .filter(ProcessedTelegramUpdate::completed_at.is_null())
+        .delete()
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -20,9 +20,17 @@ async fn make_admin() -> User {
     .expect("admin")
 }
 
+/// Real Telegram update_ids are unique per update (the webhook now
+/// dedupes on them, audit B-M13), so fixtures must not reuse one.
+fn next_update_id() -> i64 {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static NEXT: AtomicI64 = AtomicI64::new(1_000_000);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 fn webhook_message(telegram_id: i64, chat_id: i64, chat_type: &str, text: &str) -> String {
     json!({
-        "update_id": 1,
+        "update_id": next_update_id(),
         "message": {
             "message_id": 10,
             "from": { "id": telegram_id, "first_name": "Boss" },

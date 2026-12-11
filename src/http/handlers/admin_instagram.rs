@@ -111,14 +111,27 @@ pub async fn sessions_index(user: Authenticated<User>) -> laravel::Result<Page> 
 }
 
 /// Source toggle view: flip is_active, flash the started/stopped message.
+/// Audit B-M9: compare-and-swap flip, so concurrent clicks each flip
+/// exactly once instead of both writing the same value.
 pub async fn session_toggle(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
     require_admin(&user)?;
-    let mut session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
-    let value = !session.is_active;
-    let title = session.title.clone();
-    update!(session { is_active: value }).await?;
-    let status = if value { "started" } else { "stopped (emergency)" };
-    inertia::flash("status", format!("Session \"{title}\" has been {status}."))?;
+    for _ in 0..5 {
+        let session = SubmissionSession::find(id).await?.ok_or_else(|| laravel::abort(404))?;
+        let value = !session.is_active;
+        let title = session.title.clone();
+        let flipped = update!(SubmissionSession::query()
+            .filter(SubmissionSession::id.eq(id))
+            .filter(SubmissionSession::is_active.eq(session.is_active)) {
+            is_active: value,
+        })
+        .await?;
+        if flipped > 0 {
+            let status = if value { "started" } else { "stopped (emergency)" };
+            inertia::flash("status", format!("Session \"{title}\" has been {status}."))?;
+            return Ok(Redirect::to("/admin/sessions/").into_response());
+        }
+    }
+    inertia::flash("error", "Session changed — try again.")?;
     Ok(Redirect::to("/admin/sessions/").into_response())
 }
 
@@ -289,20 +302,15 @@ async fn save_session_children(
     tiers: &[(i64, Option<i64>, laravel::numeric::Decimal)],
     columns: &[serde_json::Value],
 ) -> laravel::Result<()> {
-    for column in SessionColumn::query()
+    // Set-based deletes (audit P-M5), not one DELETE per row.
+    SessionColumn::query()
         .filter(SessionColumn::session_id.eq(session_id))
-        .get()
-        .await?
-    {
-        column.delete().await?;
-    }
-    for tier in SessionPricingTier::query()
+        .delete()
+        .await?;
+    SessionPricingTier::query()
         .filter(SessionPricingTier::session_id.eq(session_id))
-        .get()
-        .await?
-    {
-        tier.delete().await?;
-    }
+        .delete()
+        .await?;
     for column in columns {
         create!(SessionColumn {
             session_id,
@@ -504,12 +512,15 @@ pub async fn submissions_delete_except_last(user: Authenticated<User>, request: 
     }
     let session_filter: Option<i64> = input.session_id.as_deref().and_then(|v| v.parse().ok());
 
+    // Audit P-M5: ids only (not whole rows), then set-based deletes
+    // in FK order with chunked IN lists, in one transaction — the
+    // old path issued one DELETE per submission, line and payment.
     let mut builder = Submission::query();
     if let Some(session_id) = session_filter {
         builder = builder.filter(Submission::session_id.eq(session_id));
     }
-    let all = builder.order_by(Submission::id.desc()).get().await?;
-    let total = all.len() as i64;
+    let all_ids: Vec<i64> = builder.order_by(Submission::id.desc()).pluck(Submission::id).await?;
+    let total = all_ids.len() as i64;
     if total <= keep_last {
         inertia::flash(
             "error",
@@ -517,26 +528,26 @@ pub async fn submissions_delete_except_last(user: Authenticated<User>, request: 
         )?;
         return Ok(Redirect::to("/admin/submissions/").into_response());
     }
-    let doomed: Vec<_> = all.into_iter().skip(keep_last as usize).collect();
-    let mut deleted = 0;
-    for submission in doomed {
-        for line in SubmissionLine::query()
-            .filter(SubmissionLine::submission_id.eq(submission.id))
-            .get()
-            .await?
-        {
-            line.delete().await?;
+    let doomed: Vec<i64> = all_ids.into_iter().skip(keep_last as usize).collect();
+    let deleted = laravel::db::transaction(async |_tx| {
+        let mut deleted = 0;
+        for chunk in doomed.chunks(500) {
+            SubmissionLine::query()
+                .filter(SubmissionLine::submission_id.is_in(chunk))
+                .delete()
+                .await?;
+            crate::models::SubmissionPayment::query()
+                .filter(crate::models::SubmissionPayment::submission_id.is_in(chunk))
+                .delete()
+                .await?;
+            deleted += Submission::query()
+                .filter(Submission::id.is_in(chunk))
+                .delete()
+                .await?;
         }
-        for payment in crate::models::SubmissionPayment::query()
-            .filter(crate::models::SubmissionPayment::submission_id.eq(submission.id))
-            .get()
-            .await?
-        {
-            payment.delete().await?;
-        }
-        submission.delete().await?;
-        deleted += 1;
-    }
+        Ok(deleted)
+    })
+    .await?;
     inertia::flash(
         "status",
         format!("Successfully deleted {deleted} old submissions (kept last {keep_last})."),

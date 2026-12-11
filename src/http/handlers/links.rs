@@ -133,11 +133,7 @@ pub async fn thumbnail_proxy(telegram_config: Section<Telegram>, Params(id): Par
     if bot_token.is_empty() {
         return Err(laravel::abort(404));
     }
-    let file_path = telegram::get_file_path(bot_token, &method.thumbnail_telegram_file_id)
+    telegram::proxy_file(bot_token, &method.thumbnail_telegram_file_id, "public, max-age=3600")
         .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let (bytes, content_type) = telegram::download_file(bot_token, &file_path)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    Ok(Response::new(bytes).with_header("content-type", content_type))
+        .ok_or_else(|| laravel::abort(404))
 }
