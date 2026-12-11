@@ -13,8 +13,8 @@ use serde_json::json;
 
 use app::jobs::notify_order_statuses::NotifyOrderStatuses;
 use app::models::{
-    Coin, GlobalPaymentMethod, Order, OrderPayment, PriceTier, ProcessedTelegramUpdate, Submission, SubmissionLine, SubmissionPayment,
-    SubmissionSession, TelegramProfile, User,
+    Coin, GlobalPaymentMethod, Order, OrderPayment, PriceTier, ProcessedTelegramUpdate, Submission, SubmissionLine,
+    SubmissionPayment, SubmissionSession, TelegramProfile, User,
 };
 use app::services::telegram::{self, TelegramUserData};
 
@@ -197,12 +197,17 @@ async fn duplicate_webhook_update_runs_once(app: Application) {
     });
 
     app.post("/coins/telegram/webhook/")
+        .header("x-telegram-bot-api-secret-token", "test-secret")
         .json(update.clone())
         .await
         .assert_ok();
     // Telegram redelivers the identical update: acknowledged, but
     // the welcome message is not sent a second time.
-    app.post("/coins/telegram/webhook/").json(update).await.assert_ok();
+    app.post("/coins/telegram/webhook/")
+        .header("x-telegram-bot-api-secret-token", "test-secret")
+        .json(update)
+        .await
+        .assert_ok();
 
     assert_eq!(TelegramProfile::query().count().await.expect("count"), 1);
     http.assert_sent_count(1);
@@ -293,7 +298,7 @@ async fn make_order(coin: &Coin, order_id: &str, status: &str) -> Order {
     .await
     .expect("order");
     let global = create!(GlobalPaymentMethod {
-        name: "bKash",
+        name: format!("bKash-{order_id}"),
         description: "",
         is_active: true,
     })
@@ -391,7 +396,7 @@ async fn submissions_delete_except_last_cascades(app: Application) {
         .await
         .expect("line");
         let global = create!(GlobalPaymentMethod {
-            name: "bKash",
+            name: format!("bKash-sub-{n}"),
             description: "",
             is_active: true,
         })
@@ -450,7 +455,6 @@ async fn security_headers_present_and_hsts_only_on_https(app: Application) {
         .assert_ok()
         .assert_header("referrer-policy", "strict-origin-when-cross-origin")
         .assert_header_missing("strict-transport-security");
-
 
     // Bare /admin keeps framing protection like /admin/*.
     app.get("/admin")
