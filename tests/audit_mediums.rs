@@ -13,7 +13,7 @@ use serde_json::json;
 
 use app::jobs::notify_order_statuses::NotifyOrderStatuses;
 use app::models::{
-    Coin, Order, OrderPayment, PriceTier, ProcessedTelegramUpdate, Submission, SubmissionLine, SubmissionPayment,
+    Coin, GlobalPaymentMethod, Order, OrderPayment, PriceTier, ProcessedTelegramUpdate, Submission, SubmissionLine, SubmissionPayment,
     SubmissionSession, TelegramProfile, User,
 };
 use app::services::telegram::{self, TelegramUserData};
@@ -43,6 +43,13 @@ async fn make_coin(name: &str, order: i64) -> Coin {
 fn app_with_telegram() -> Application {
     app::testing::configure()
         .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
+        .with_env("TELEGRAM_WEBHOOK_SECRET", "test-secret")
+        .create()
+}
+
+fn app_with_https_url() -> Application {
+    app::testing::configure()
+        .with_env("APP_URL", "https://example.com")
         .create()
 }
 
@@ -285,9 +292,16 @@ async fn make_order(coin: &Coin, order_id: &str, status: &str) -> Order {
     })
     .await
     .expect("order");
+    let global = create!(GlobalPaymentMethod {
+        name: "bKash",
+        description: "",
+        is_active: true,
+    })
+    .await
+    .expect("global method");
     create!(OrderPayment {
         order_id: order.id,
-        payment_method_id: 1_i64,
+        payment_method_id: global.id,
         user_number: "01700000000".to_string(),
         amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
         is_global: true,
@@ -376,9 +390,16 @@ async fn submissions_delete_except_last_cascades(app: Application) {
         })
         .await
         .expect("line");
+        let global = create!(GlobalPaymentMethod {
+            name: "bKash",
+            description: "",
+            is_active: true,
+        })
+        .await
+        .expect("global method");
         create!(SubmissionPayment {
             submission_id: submission.id,
-            payment_method_id: 1_i64,
+            payment_method_id: global.id,
             payment_number: "01700000000".to_string(),
             is_global: true,
         })
@@ -430,13 +451,6 @@ async fn security_headers_present_and_hsts_only_on_https(app: Application) {
         .assert_header("referrer-policy", "strict-origin-when-cross-origin")
         .assert_header_missing("strict-transport-security");
 
-    // Behind the TLS tunnel the proxy reports the original scheme.
-    app.get("/require-telegram/")
-        .header("x-forwarded-proto", "https")
-        .await
-        .assert_ok()
-        .assert_header("strict-transport-security", "max-age=31536000")
-        .assert_header("referrer-policy", "strict-origin-when-cross-origin");
 
     // Bare /admin keeps framing protection like /admin/*.
     app.get("/admin")
@@ -487,4 +501,15 @@ async fn change_password_rejects_short_multibyte_and_overlong_passwords(app: App
 
     let stored = User::find(admin.id).await.expect("query").expect("user");
     assert!(laravel::hash::check("old-password-1", &stored.password).await);
+}
+
+#[laravel::test(app = app_with_https_url)]
+async fn hsts_sent_when_public_url_is_https(app: Application) {
+    // The tunnel deployment: TLS terminates at ngrok, APP_URL is the
+    // https public URL, so HSTS must be present.
+    app.get("/require-telegram/")
+        .await
+        .assert_ok()
+        .assert_header("strict-transport-security", "max-age=31536000")
+        .assert_header("referrer-policy", "strict-origin-when-cross-origin");
 }

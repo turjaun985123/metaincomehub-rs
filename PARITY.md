@@ -1154,7 +1154,7 @@ decisions owed by the user were left untouched.
 - **D-M4** — `Referrer-Policy: strict-origin-when-cross-origin` on
   web+api responses; HSTS `max-age=31536000` (no
   includeSubDomains/preload) when the request arrived over HTTPS
-  directly or via `x-forwarded-proto`. Bare `/admin` now keeps
+  directly or `APP_URL` is https (the tunnel deployment). Bare `/admin` now keeps
   `X-Frame-Options: SAMEORIGIN` like `/admin/*`; Telegram
   frame-ancestors on public pages unchanged.
 - **Change-password audit** — checked: admin-only (guest →
