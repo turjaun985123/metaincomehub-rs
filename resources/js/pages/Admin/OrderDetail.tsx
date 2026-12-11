@@ -85,9 +85,9 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
                     {order.group_send_state === 'sending' && (
                         <div className="adm-note" style={{ margin: '0.75rem 1rem 0' }}>
                             <i className="fas fa-paper-plane" /> Sending screenshot to the Telegram group
-                            {order.group_send_started_at ? ` since ${order.group_send_started_at}` : ''}… If this
-                            stays here, the server stopped mid-send and the screenshot was not delivered — ask the
-                            buyer to send it again.
+                            {order.group_send_started_at ? ` since ${order.group_send_started_at}` : ''}… If this stays
+                            here, the server stopped mid-send and the screenshot was not delivered — ask the buyer to
+                            send it again.
                         </div>
                     )}
 
@@ -101,8 +101,8 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
                         <div className="adm-error" style={{ margin: '0.75rem 1rem 0' }}>
                             <i className="fas fa-triangle-exclamation" /> Telegram group send failed
                             {order.group_send_error ? `: ${order.group_send_error}` : ''}. The screenshot was not
-                            delivered to the admin group (the order
-                            itself is saved). This usually means the bot is not a member of the group.
+                            delivered to the admin group (the order itself is saved). This usually means the bot is not
+                            a member of the group.
                         </div>
                     )}
 

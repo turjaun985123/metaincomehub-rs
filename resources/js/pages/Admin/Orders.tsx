@@ -276,8 +276,7 @@ export default function AdminOrders({ orders, total, counts, page, pages, status
                                 {order.group_send_state === 'sending' && (
                                     <div className="adm-note" style={{ margin: '0.75rem 1rem 0' }}>
                                         <i className="fas fa-paper-plane" /> Sending screenshot to Telegram group
-                                        {order.group_send_started_at ? ` since ${order.group_send_started_at}` : ''}
-                                        …
+                                        {order.group_send_started_at ? ` since ${order.group_send_started_at}` : ''}…
                                     </div>
                                 )}
                                 {order.group_send_state === 'failed' && (

@@ -480,7 +480,7 @@ pub async fn submit_order(
         let mut marked = order.clone();
         if let Err(error) = laravel::model::update!(marked {
             group_send_state: Order::GROUP_SEND_SENDING.to_string(),
-            group_send_started_at: Some(laravel::now().into()),
+            group_send_started_at: Some::<laravel::time::Timestamp>(laravel::now().into()),
         })
         .await
         {
