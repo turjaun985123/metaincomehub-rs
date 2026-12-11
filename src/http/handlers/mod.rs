@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod admin_auth;
 pub mod admin_configs;
+pub mod admin_events;
 pub mod admin_instagram;
 pub mod admin_users;
 pub mod bot_admin;

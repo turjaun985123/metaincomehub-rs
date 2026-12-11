@@ -5,7 +5,7 @@ use laravel::auth::Auth;
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::model::update;
 
-use crate::models::{TelegramProfile, User};
+use crate::models::{User, profile_for_user};
 
 const TELEGRAM_CHECK_SKIP: [&str; 7] = [
     "/api/auth/tg-login/",
@@ -41,14 +41,13 @@ fn in_admin(path: &str) -> bool {
     path == "/admin" || path.starts_with("/admin/")
 }
 
-async fn profile_for(auth: &Auth<User>) -> laravel::Result<Option<TelegramProfile>> {
+async fn profile_for(auth: &Auth<User>) -> laravel::Result<Option<crate::models::TelegramProfile>> {
     let Some(user) = auth.user().await? else {
         return Ok(None);
     };
-    TelegramProfile::query()
-        .filter(TelegramProfile::user_id.eq(user.id as i64))
-        .first()
-        .await
+    // Request-memoized (deep-analysis F1): telegram_check, ban_check
+    // and the Inertia shared props share one profile query per page.
+    profile_for_user(user.id as i64).await
 }
 
 /// Blocks authenticated Telegram users whose `tg_web_check` cookie does not
@@ -71,10 +70,7 @@ pub async fn telegram_check(auth: Auth<User>, request: Request, next: Next) -> l
     let Some(user) = auth.user().await? else {
         return Ok(next.run(request).await);
     };
-    let profile = TelegramProfile::query()
-        .filter(TelegramProfile::user_id.eq(user.id as i64))
-        .first()
-        .await?;
+    let profile = profile_for_user(user.id as i64).await?;
     if profile.is_none() {
         tracing::warn!(
             path,

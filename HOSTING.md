@@ -108,3 +108,37 @@ restart; restart with the two commands above (run binary, then tunnel).
   cloudflared tunnel --config /tmp/mih-cloudflared.yml --protocol http2 run
   curl https://mih.turjaun.xyz/up   # expect 200 once the tunnel connects
   ```
+
+## Local development loop — hot reload (documented 2026-12-11)
+
+The framework's dev loop (laravel-rust docs/development.md) is already
+wired in `package.json`; it was simply undocumented. On a machine with
+Rust + Node (the user's PC — this VM builds/tests in CI only):
+
+```sh
+cp .env.example .env   # then set a local DATABASE_URL (SQLite file is
+                       # fine), APP_DEBUG=true, APP_ENV=local, and the
+                       # Telegram values if you need the bot paths
+npm install
+npm run dev            # server + queue worker + Vite, one command
+```
+
+What reloads how:
+
+- **Frontend** (`resources/js`, `resources/css`): Vite HMR — edits apply
+  in the browser without a page reload (`dev:vite`, `vp dev`).
+- **Templates** (`resources/views/**`): full page reload via
+  laravel-vite-plugin `refresh` (vite.config.ts).
+- **Backend** (`src/`, `database/migrations`, `database/schema`,
+  `Cargo.toml`, `Cargo.lock`, `.env`): nodemon rebuilds and restarts
+  both the server (`dev:server`) and the queue worker (`dev:queue`)
+  with SIGTERM + 300 ms debounce. Rust has no in-process hot swap —
+  restart-on-change is the supported loop; the shared cargo build
+  cache (`.cargo/config.toml`) keeps rebuilds to this crate only.
+- Run pieces separately with `npm run dev:server` / `dev:queue` /
+  `dev:vite`, or use the framework CLI's equivalent `laravel dev` if
+  installed (same three processes; also refreshes the browser when
+  the server is back).
+- Verification stays CI-only per the standing law: `cargo test`,
+  `cargo fmt`, clippy and the frontend checks run in GitHub Actions,
+  not on this VM.

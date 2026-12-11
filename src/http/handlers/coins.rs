@@ -84,17 +84,25 @@ struct CoinView {
 }
 
 async fn coin_views(coins: &[Coin]) -> laravel::Result<Vec<CoinView>> {
+    // Batch-load every coin's tiers + receivers in two queries total
+    // (deep-analysis F3; was two sequential queries per coin).
+    let coin_ids: Vec<i64> = coins.iter().map(|coin| coin.id).collect();
+    let all_tiers = PriceTier::query()
+        .filter(PriceTier::coin_id.is_in(coin_ids.clone()))
+        .order_by(PriceTier::min_amount.asc())
+        .get()
+        .await?;
+    let all_receivers = ReceiverAccount::query()
+        .filter(ReceiverAccount::coin_id.is_in(coin_ids))
+        .get()
+        .await?;
     let mut views = Vec::with_capacity(coins.len());
     for coin in coins {
-        let tiers = PriceTier::query()
-            .filter(PriceTier::coin_id.eq(coin.id))
-            .order_by(PriceTier::min_amount.asc())
-            .get()
-            .await?;
-        let receivers = ReceiverAccount::query()
-            .filter(ReceiverAccount::coin_id.eq(coin.id))
-            .get()
-            .await?;
+        let tiers: Vec<&PriceTier> = all_tiers.iter().filter(|tier| tier.coin_id == coin.id).collect();
+        let receivers: Vec<&ReceiverAccount> = all_receivers
+            .iter()
+            .filter(|receiver| receiver.coin_id == coin.id)
+            .collect();
         views.push(CoinView {
             id: coin.id,
             name: coin.name.clone(),
@@ -102,7 +110,7 @@ async fn coin_views(coins: &[Coin]) -> laravel::Result<Vec<CoinView>> {
             require_sender_token: coin.require_sender_token,
             sender_token_label: coin.sender_token_label.clone(),
             image_url: coin.image_url(),
-            tiers: tiers.iter().map(TierView::from).collect(),
+            tiers: tiers.iter().map(|tier| TierView::from(*tier)).collect(),
             receiver_accounts: receivers
                 .iter()
                 .map(|r| ReceiverView {
@@ -206,10 +214,7 @@ pub async fn order_form(user: Authenticated<User>, Params(id): Params<i64>) -> l
         })
         .collect();
 
-    let profile = TelegramProfile::query()
-        .filter(TelegramProfile::user_id.eq(user.id as i64))
-        .first()
-        .await?;
+    let profile = crate::models::profile_for_user(user.id as i64).await?;
 
     Ok(inertia::render(
         "Coins/OrderForm",
@@ -291,10 +296,7 @@ pub async fn submit_order(
     let coin = active_coin(id).await?;
 
     // Identity from the verified Telegram session.
-    let profile = TelegramProfile::query()
-        .filter(TelegramProfile::user_id.eq(user.id as i64))
-        .first()
-        .await?;
+    let profile = crate::models::profile_for_user(user.id as i64).await?;
     let telegram_username = match &profile {
         Some(profile) if !profile.username.is_empty() => format!("@{}", profile.username.trim_start_matches('@')),
         Some(profile) => profile.display_name(),

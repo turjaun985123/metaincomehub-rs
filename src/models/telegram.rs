@@ -92,3 +92,18 @@ pub struct ProcessedTelegramUpdate {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
+
+/// The signed-in user's Telegram profile, memoized per request
+/// (deep-analysis F1 / audit P-M6): telegram_check, ban_check, the
+/// Inertia shared props and several handlers all need it, and each
+/// used to run its own identical query — 3-4 round trips per page.
+/// `#[laravel::once]` runs the body once per request per user_id
+/// (docs/context.md); the next request queries fresh, so ban/profile
+/// changes are never stale across requests.
+#[laravel::once]
+pub async fn profile_for_user(user_id: i64) -> laravel::Result<Option<TelegramProfile>> {
+    TelegramProfile::query()
+        .filter(TelegramProfile::user_id.eq(user_id))
+        .first()
+        .await
+}

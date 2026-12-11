@@ -645,15 +645,29 @@ async fn build_download_workbook(session: &SubmissionSession, target: &Date) -> 
             .map_err(xlsx_err)?;
     }
 
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut row_num: u32 = 1;
-    for submission in &submissions {
+    // Batch-load every submission's lines in chunked `is_in` queries
+    // (audit P-M8; was one query per submission), preserving the
+    // per-submission line order the workbook renders.
+    let submission_ids: Vec<i64> = submissions.iter().map(|submission| submission.id).collect();
+    let mut lines_by_submission: std::collections::HashMap<i64, Vec<SubmissionLine>> =
+        std::collections::HashMap::new();
+    for chunk in submission_ids.chunks(500) {
         let lines = SubmissionLine::query()
-            .filter(SubmissionLine::submission_id.eq(submission.id))
+            .filter(SubmissionLine::submission_id.is_in(chunk.to_vec()))
             .order_by(SubmissionLine::id.asc())
             .get()
             .await?;
-        for line in &lines {
+        for line in lines {
+            lines_by_submission.entry(line.submission_id).or_default().push(line);
+        }
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut row_num: u32 = 1;
+    for submission in &submissions {
+        let empty: Vec<SubmissionLine> = Vec::new();
+        let lines = lines_by_submission.get(&submission.id).unwrap_or(&empty);
+        for line in lines {
             let lower = line.username.to_lowercase();
             let dup = seen.contains(&lower);
             seen.insert(lower);

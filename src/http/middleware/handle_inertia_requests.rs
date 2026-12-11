@@ -2,7 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::models::{SocialLink, TelegramProfile, User};
+use crate::models::{User, cached_social_links, profile_for_user};
 
 pub struct HandleInertiaRequests;
 
@@ -12,13 +12,19 @@ impl inertia::Middleware for HandleInertiaRequests {
         // `telegram_user_context` (the signed-in Telegram profile used by
         // the base template's nav/avatar) and `social_links_context`
         // (footer + all-links page). Guests get `null` / an empty list.
+        //
+        // Deep-analysis F2: the admin shell renders neither prop (it
+        // uses only `admin_user`), so /admin/* skips both lookups
+        // entirely; on public pages the profile is the request-memoized
+        // `profile_for_user` (shared with the gates — one query total)
+        // and social links come from the site cache.
         let user: Option<User> = request.user().await?;
+        let path = request.path();
+        let in_admin = path == "/admin" || path.starts_with("/admin/");
+
         let telegram_user = match &user {
-            Some(user) => {
-                let profile = TelegramProfile::query()
-                    .filter(TelegramProfile::user_id.eq(user.id as i64))
-                    .first()
-                    .await?;
+            Some(user) if !in_admin => {
+                let profile = profile_for_user(user.id as i64).await?;
                 profile.map(|profile| {
                     json!({
                         "first_name": profile.first_name,
@@ -28,7 +34,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     })
                 })
             }
-            None => None,
+            _ => None,
         };
         // The admin app shell shows the signed-in admin's identity in its
         // app-bar; non-admin users and guests get `null`.
@@ -39,21 +45,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             })),
             _ => None,
         };
-        let socials = SocialLink::query()
-            .filter(SocialLink::is_active.eq(true))
-            .order_by(SocialLink::order.asc())
-            .get()
-            .await?;
-        let social_links: Vec<_> = socials
-            .iter()
-            .map(|link| {
-                json!({
-                    "platform": link.platform,
-                    "url": link.url,
-                    "icon_class": link.icon_class,
-                })
-            })
-            .collect();
+        let social_links = if in_admin {
+            Vec::new()
+        } else {
+            cached_social_links().await?
+        };
 
         Ok(props! {
             name => laravel::config().app.name.clone(),

@@ -2,7 +2,8 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, admin_auth, admin_configs, admin_instagram, admin_users, coins, home, instagram, links, payments,
+    admin, admin_auth, admin_configs, admin_events, admin_instagram, admin_users, coins, home, instagram, links,
+    payments,
     telegram_auth,
 };
 
@@ -99,6 +100,10 @@ pub fn routes(route: &mut Router) {
     // router is trailing-slash-insensitive, so the dashboard route
     // below also serves `/admin`; guests for both spellings are sent
     // to the panel login by the `admin_gate` middleware.
+    // Admin realtime stream (SSE): new-order signal + broadcast
+    // progress for the panel shell. Same admin gate as every panel
+    // page; the handler re-checks is_admin.
+    route.get("/admin/events/", admin_events::events);
     route.get("/admin/coins/", admin::coins_index);
     route.post("/admin/coins/{id}/image/", admin::coin_image_store);
     route.post("/admin/coins/{id}/image/remove/", admin::coin_image_remove);

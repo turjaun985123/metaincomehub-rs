@@ -63,6 +63,42 @@ const TITLES: Record<string, string> = {
 export default function AdminLayout({ current, children }: { current: string; children: ReactNode }) {
     const { admin_user } = usePage<SharedProps>().props;
     const [moreOpen, setMoreOpen] = useState(false);
+    const [pendingOrders, setPendingOrders] = useState<number | null>(null);
+
+    // Realtime admin stream (SSE, user order 2026-12-11): the server
+    // pushes `orders` (pending count + newest order id) and
+    // `broadcast` (progress) events; the pending count drives the
+    // Orders nav badge in both shells, and both events are re-emitted
+    // as window events for pages that care (BroadcastShow). The
+    // stream is bounded server-side; EventSource reconnects on its
+    // own and the first event after reconnect is a fresh snapshot.
+    // If the stream cannot open at all (old browser, tunnel quirk),
+    // the panel simply behaves as before — no badge, pages poll or
+    // refresh manually as they did.
+    useEffect(() => {
+        if (!admin_user || typeof EventSource === 'undefined') return;
+        const source = new EventSource('/admin/events/');
+        const onOrders = (event: MessageEvent) => {
+            try {
+                const data = JSON.parse(event.data) as { pending?: number };
+                if (typeof data.pending === 'number') setPendingOrders(data.pending);
+                window.dispatchEvent(new CustomEvent('mih:orders', { detail: data }));
+            } catch {
+                // Malformed event: ignore, the next snapshot corrects it.
+            }
+        };
+        const onBroadcast = (event: MessageEvent) => {
+            try {
+                const data = JSON.parse(event.data) as { id?: number };
+                window.dispatchEvent(new CustomEvent('mih:broadcast', { detail: data }));
+            } catch {
+                // Malformed event: ignore.
+            }
+        };
+        source.addEventListener('orders', onOrders);
+        source.addEventListener('broadcast', onBroadcast);
+        return () => source.close();
+    }, [admin_user]);
 
     const moreActive = MORE_LINKS.some((item) => item.href === current);
     const title = TITLES[current] ?? 'Admin';
@@ -126,6 +162,11 @@ export default function AdminLayout({ current, children }: { current: string; ch
                         >
                             <i className={item.icon} />
                             {item.label}
+                            {item.href === '/admin/orders/' && pendingOrders !== null && pendingOrders > 0 && (
+                                <span className="admin-nav-badge" aria-label={`${pendingOrders} pending orders`}>
+                                    {pendingOrders}
+                                </span>
+                            )}
                         </Link>
                     ))}
                 </nav>
@@ -212,6 +253,11 @@ export default function AdminLayout({ current, children }: { current: string; ch
                         >
                             <i className={item.icon} />
                             <span>{item.label}</span>
+                            {item.href === '/admin/orders/' && pendingOrders !== null && pendingOrders > 0 && (
+                                <span className="admin-nav-badge" aria-label={`${pendingOrders} pending orders`}>
+                                    {pendingOrders}
+                                </span>
+                            )}
                         </Link>
                     ))}
                     <button

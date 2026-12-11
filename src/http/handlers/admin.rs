@@ -347,20 +347,29 @@ pub async fn coin_json(user: Authenticated<User>, Params(id): Params<i64>) -> la
 /// Admin home: headline counts across the whole panel.
 pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
     require_admin(&user)?;
+    // Deep-analysis F4: order-status counts in ONE grouped query (was
+    // three COUNTs), recent orders batch-loaded like the changelist
+    // (was two queries per rendered row). 23 queries -> ~11.
+    let status_rows: Vec<(String, i64)> = laravel::db::table("orders")
+        .select(("status", laravel::db::col("id").count().alias("total")))
+        .group_by(["status"])
+        .get::<(String, i64)>()
+        .await?;
+    let status_count = |status: &str| {
+        status_rows
+            .iter()
+            .find(|(name, _)| name == status)
+            .map(|(_, total)| *total)
+            .unwrap_or(0)
+    };
     let stats = json!({
         "users": User::query().count().await?,
         "profiles": TelegramProfile::query().count().await?,
         "banned": TelegramProfile::query().filter(TelegramProfile::is_banned.eq(true)).count().await?,
         "coins": Coin::query().count().await?,
-        "orders_pending": crate::models::Order::query()
-            .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_PENDING.to_string()))
-            .count().await?,
-        "orders_approved": crate::models::Order::query()
-            .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_APPROVED.to_string()))
-            .count().await?,
-        "orders_cancelled": crate::models::Order::query()
-            .filter(crate::models::Order::status.eq(crate::models::Order::STATUS_CANCELLED.to_string()))
-            .count().await?,
+        "orders_pending": status_count(crate::models::Order::STATUS_PENDING),
+        "orders_approved": status_count(crate::models::Order::STATUS_APPROVED),
+        "orders_cancelled": status_count(crate::models::Order::STATUS_CANCELLED),
         "submissions": crate::models::Submission::query().count().await?,
         "broadcasts": Broadcast::query().count().await?,
         "broadcasts_sent": Broadcast::query().sum(Broadcast::sent_count).await?.unwrap_or(0),
@@ -372,10 +381,17 @@ pub async fn dashboard(user: Authenticated<User>) -> laravel::Result<Page> {
         .limit(5)
         .get()
         .await?;
-    let mut recent_orders = Vec::with_capacity(recent.len());
-    for order in &recent {
-        recent_orders.push(order_view(order).await);
-    }
+    let coin_ids: Vec<i64> = recent.iter().map(|order| order.coin_id).collect();
+    let recent_coins = Coin::query().filter(Coin::id.is_in(coin_ids)).get().await?;
+    let user_ids: Vec<i64> = recent.iter().filter_map(|order| order.user_id).collect();
+    let recent_profiles = TelegramProfile::query()
+        .filter(TelegramProfile::user_id.is_in(user_ids))
+        .get()
+        .await?;
+    let recent_orders: Vec<AdminOrderView> = recent
+        .iter()
+        .map(|order| order_view_loaded(order, &recent_coins, &recent_profiles))
+        .collect();
     // The password-recovery card that used to sit here moved to its
     // own Security section (/admin/security/) — user order 2026-12-09.
     Ok(inertia::render("Admin/Dashboard", props! { stats, recent_orders }))

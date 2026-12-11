@@ -1,4 +1,6 @@
 use laravel::cookie::EncryptCookies;
+use laravel::http::layer;
+use tower_http::compression::CompressionLayer;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::SecurityHeaders;
 use laravel::{Application, inertia, model};
@@ -36,6 +38,11 @@ pub fn configure() -> ApplicationBuilder {
             // the X-Frame-Options that telegram_framing removes for
             // Telegram-frameable public pages. /admin/* keeps SAMEORIGIN.
             middleware.remove::<SecurityHeaders>();
+            // gzip for Inertia JSON + Vite bundles (deep-analysis F6;
+            // framework docs' Tower-layer pattern). The default
+            // predicate never compresses text/event-stream, so the
+            // admin SSE stream stays unbuffered, nor images.
+            middleware.append(layer(CompressionLayer::new()));
             middleware.web(|web| {
                 web.prepend(SecurityHeaders);
                 web.prepend(telegram_framing);

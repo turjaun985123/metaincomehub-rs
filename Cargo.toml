@@ -21,6 +21,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "time"] }
+# gzip response compression (deep-analysis F6). Same major version the
+# framework itself depends on; DefaultPredicate excludes SSE + images.
+tower-http = { version = "0.7", features = ["compression-gzip"] }
 tracing = "0.1"
 calamine = "0.40.0"
 rust_xlsxwriter = "0.105.0"

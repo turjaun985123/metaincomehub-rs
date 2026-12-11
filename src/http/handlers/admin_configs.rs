@@ -11,8 +11,9 @@ use serde_json::json;
 
 use crate::http::handlers::admin_instagram::require_admin;
 use crate::models::{
-    AboutUsConfig, ApkLink, BotStartMessage, ChannelLink, GlobalPaymentMethod, HomeButton, ProcessedReport, SocialLink,
-    SubmissionSession, TelegramRequiredConfig, User, WorkMethod,
+    AboutUsConfig, ApkLink, BOT_LINK_CACHE_KEY, BotStartMessage, ChannelLink, GlobalPaymentMethod,
+    HOME_BUTTONS_CACHE_KEY, HomeButton, ProcessedReport, SOCIAL_LINKS_CACHE_KEY, SocialLink, SubmissionSession,
+    TelegramRequiredConfig, User, WorkMethod, forget_site_cache,
 };
 
 /// Configs landing → the first group (workstream I: the old single
@@ -210,6 +211,7 @@ pub async fn required_config_save(user: Authenticated<User>, request: Request) -
     } else {
         create!(TelegramRequiredConfig { bot_link }).await?;
     }
+    forget_site_cache(BOT_LINK_CACHE_KEY).await;
     inertia::flash("status", "Telegram gate config saved.")?;
     Ok(Redirect::to("/admin/configs/gate/").into_response())
 }
@@ -281,6 +283,7 @@ pub async fn home_button_store(user: Authenticated<User>, request: Request) -> l
         is_active: true,
     })
     .await?;
+    forget_site_cache(HOME_BUTTONS_CACHE_KEY).await;
     Ok(back_to("about"))
 }
 
@@ -289,6 +292,7 @@ pub async fn home_button_delete(user: Authenticated<User>, Params(id): Params<i6
     if let Some(row) = HomeButton::find(id).await? {
         row.delete().await?;
     }
+    forget_site_cache(HOME_BUTTONS_CACHE_KEY).await;
     Ok(back_to("about"))
 }
 
@@ -385,6 +389,7 @@ pub async fn social_store(user: Authenticated<User>, request: Request) -> larave
         is_active: true,
     })
     .await?;
+    forget_site_cache(SOCIAL_LINKS_CACHE_KEY).await;
     Ok(back_to("links"))
 }
 
@@ -393,6 +398,7 @@ pub async fn social_delete(user: Authenticated<User>, Params(id): Params<i64>) -
     if let Some(row) = SocialLink::find(id).await? {
         row.delete().await?;
     }
+    forget_site_cache(SOCIAL_LINKS_CACHE_KEY).await;
     Ok(back_to("links"))
 }
 

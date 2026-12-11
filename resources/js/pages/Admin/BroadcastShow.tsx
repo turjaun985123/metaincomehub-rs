@@ -1,5 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import AdminLayout from '../../components/AdminLayout';
 
@@ -41,11 +41,33 @@ export default function AdminBroadcastShow({ broadcast, deliveries }: Props) {
     const pct = broadcast.total_count > 0 ? Math.round((done / broadcast.total_count) * 100) : 0;
     const active = ACTIVE.includes(broadcast.status);
 
+    // Realtime progress (2026-12-11): AdminLayout's SSE stream
+    // re-emits `broadcast` events; a matching event reloads the page
+    // props immediately (throttled to once a second). The old 3 s
+    // polling remains only as a fallback for when no stream event
+    // has arrived recently (stream down / tunnel quirk).
+    const lastStreamEventAt = useRef(0);
+    const lastReloadAt = useRef(0);
     useEffect(() => {
         if (!active) return;
-        const timer = setInterval(() => router.reload(), 3000);
-        return () => clearInterval(timer);
-    }, [active]);
+        const onBroadcast = (event: Event) => {
+            const detail = (event as CustomEvent<{ id?: number }>).detail;
+            if (detail?.id !== broadcast.id) return;
+            lastStreamEventAt.current = Date.now();
+            if (Date.now() - lastReloadAt.current >= 1000) {
+                lastReloadAt.current = Date.now();
+                router.reload();
+            }
+        };
+        window.addEventListener('mih:broadcast', onBroadcast);
+        const timer = setInterval(() => {
+            if (Date.now() - lastStreamEventAt.current > 10000) router.reload();
+        }, 3000);
+        return () => {
+            window.removeEventListener('mih:broadcast', onBroadcast);
+            clearInterval(timer);
+        };
+    }, [active, broadcast.id]);
 
     return (
         <AdminLayout current="/admin/broadcast/">

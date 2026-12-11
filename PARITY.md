@@ -1179,3 +1179,43 @@ decisions owed by the user were left untouched.
   at `~/workspace/mih-host/app/metaincomehub-rs-sqlite-7314633/`
   (.env carried, live DB preserved, recover.sh repointed; migration
   000017 runs on next start). Site left OFF per user order.
+
+## Deep backend analysis wave — fast + hot reload + realtime (2026-12-11)
+
+User order: "Deep analysis on end to end backend making it fast hot
+reload realtime updates". Full analysis (request lifecycle, query
+counts per surface, framework capability evidence, ranked proposals):
+goal files `BACKEND-DEEP-ANALYSIS-2026-12-11.md`. Behaviour identical
+except the realtime additions; no endpoint semantics changed.
+
+- **Realtime (SSE)**: `GET /admin/events/` — framework
+  `EventStream` behind the admin gate + `is_admin` re-check (guest →
+  panel login, non-admin → 403). Named events `orders`
+  {pending, latest_order_id} and `broadcast` {id, status, sent,
+  failed, blocked, total}, change-only, initial snapshot, heartbeat,
+  bounded ~10 min stream with EventSource auto-reconnect. AdminLayout
+  shows a pending-orders badge (sidebar + mobile tab) and re-emits
+  events; BroadcastShow reloads on its broadcast's progress event,
+  keeping 3 s polling only as stream-down fallback. Reverb/Echo
+  deliberately not used: it needs a second always-on server + port +
+  tunnel route this hosting doesn't have (decision D3 in the report).
+- **Per-request diet (audit P-M6 closed)**: profile lookup memoized
+  per request (`#[laravel::once] profile_for_user`, shared by both
+  gates, Inertia share, order form/submit, banned page — 3-4 queries
+  → 1); shared props skip telegram_user/social_links on `/admin/*`
+  (admin shell never renders them); social links, home buttons and
+  the gate bot-link cached 1 h with explicit forget on Configs CRUD.
+- **Batching**: coin_views 2N → 2 queries; dashboard grouped status
+  counts + batch recent orders (23 → ~11 queries); submissions
+  download workbook lines batch-loaded chunked (audit P-M8 closed).
+- **Compression**: tower-http gzip layer (framework docs' Tower
+  pattern); default predicate excludes SSE + images.
+- **Cache store**: `.env.example` CACHE_STORE=memory (single-server
+  hosting; admin invalidation is in-process). Revisit for
+  multi-instance PostgreSQL hosting (decision D2).
+- **Hot reload**: already wired (`npm run dev` = nodemon backend
+  restart + Vite HMR; `laravel dev` equivalent) — now documented in
+  HOSTING.md with the local .env recipe. Dev-only, no prod impact.
+- Open user decisions from the report: D1 order-submit spawn vs
+  inline Telegram send (reverses Workstream K), D2 Redis at PG
+  hosting, D3 Reverb, D4 user-side realtime.
