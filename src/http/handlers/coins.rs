@@ -449,18 +449,18 @@ pub async fn submit_order(
         message_payments.push((global.name.clone(), account_number));
     }
 
-    // Telegram group notification — only when a screenshot was uploaded
-    // (source behaviour). Workstream K: the send is awaited inline and
-    // its outcome is ALWAYS recorded — the file_id on success, or the
-    // Telegram error in `group_send_error` + an error log on failure.
-    // (The source used a background thread and this port originally a
-    // fire-and-forget spawn; both lost failures silently — e.g. live
-    // order #1, whose screenshot never reached the group. A retried
-    // queue job cannot hold the screenshot bytes without persisting
-    // them on the server, which the user's main rule forbids, so the
-    // deterministic inline send is the honest design.) The order itself
-    // is already created and is never rolled back by a Telegram failure.
-    if let Some((bytes, file_name, content_type)) = screenshot {
+    // Telegram group notification — only when a screenshot was
+    // uploaded (source behaviour). Decision D1 (user-approved
+    // 2026-12-11, reversing Workstream K's inline await): the order
+    // and payment rows are committed, so respond first and run the
+    // group send in a background task holding the screenshot bytes
+    // in memory only (never on disk — the user's main rule). The
+    // 'sending' marker is persisted BEFORE the response and resolved
+    // to 'sent'/'failed' by the background task; if the process dies
+    // mid-send the marker stays on 'sending' in the admin panel, so
+    // the loss is visible instead of silent. The order itself is
+    // never rolled back by a Telegram failure.
+    if let Some(screenshot) = screenshot {
         let parts = OrderMessageParts {
             order_id: order.order_id.clone(),
             telegram_username: order.telegram_username.clone(),
@@ -476,44 +476,127 @@ pub async fn submit_order(
         };
         let bot_token = telegram_config.bot_token().to_string();
         let group_chat_id = telegram_config.group_chat_id.clone().unwrap_or_default();
-        let outcome =
-            telegram::send_order_to_group(&bot_token, &group_chat_id, &parts, (bytes, file_name, content_type)).await;
-        if let Ok(Some(mut stored)) = Order::find(order.id).await {
-            match outcome {
-                Ok(telegram::PhotoSendOutcome::Sent(file_id)) => {
-                    let _ = laravel::model::update!(stored {
-                        screenshot_telegram_file_id: file_id,
-                        group_send_error: None::<String>,
-                    })
-                    .await;
-                }
-                Ok(telegram::PhotoSendOutcome::Failed(reason)) => {
-                    tracing::error!(
-                        order_id = %stored.order_id,
-                        error = %reason,
-                        "order group send failed — screenshot not delivered to Telegram group"
-                    );
-                    let _ = laravel::model::update!(stored {
-                        group_send_error: Some(reason),
-                    })
-                    .await;
-                }
-                Err(error) => {
-                    tracing::error!(
-                        order_id = %stored.order_id,
-                        %error,
-                        "order group send errored"
-                    );
-                    let _ = laravel::model::update!(stored {
-                        group_send_error: Some(error.to_string()),
-                    })
-                    .await;
-                }
-            }
+
+        let mut marked = order.clone();
+        if let Err(error) = laravel::model::update!(marked {
+            group_send_state: Order::GROUP_SEND_SENDING.to_string(),
+            group_send_started_at: Some(laravel::now().into()),
+        })
+        .await
+        {
+            tracing::error!(
+                order_id = %order.order_id,
+                %error,
+                "could not persist the group-send 'sending' marker"
+            );
+        }
+
+        let order_pk = order.id;
+        let order_code = order.order_id.clone();
+        let spawned = laravel::task::background(async move {
+            deliver_order_screenshot(order_pk, order_code, bot_token, group_chat_id, parts, screenshot).await
+        });
+        if let Err(error) = spawned {
+            // The application is shutting down and refused the work:
+            // the bytes are gone with the dropped future, so resolve
+            // the marker to failed with the reason instead of leaving
+            // it on 'sending' forever.
+            tracing::error!(
+                order_id = %order.order_id,
+                %error,
+                "background group send could not start"
+            );
+            resolve_group_send(
+                order.id,
+                &order.order_id,
+                Err(format!("background send could not start: {error}")),
+            )
+            .await;
         }
     }
 
     Ok(Redirect::to(format!("/coins/order/{}/success/", order.order_id)).into_response())
+}
+
+/// Decision D1 background half: send the screenshot to the Telegram
+/// group and resolve the order's 'sending' marker. The send runs in
+/// an inner spawned task so a panic comes back through the join
+/// handle and is recorded as a failed send instead of leaving the
+/// marker spinning; `task::background` additionally reports errors
+/// and waits for this work on graceful shutdown.
+async fn deliver_order_screenshot(
+    order_pk: i64,
+    order_code: String,
+    bot_token: String,
+    group_chat_id: String,
+    parts: OrderMessageParts,
+    screenshot: (Vec<u8>, String, String),
+) -> laravel::Result<()> {
+    let handle = laravel::task::spawn(async move {
+        telegram::send_order_to_group(&bot_token, &group_chat_id, &parts, screenshot).await
+    });
+    let outcome = match handle.await {
+        Ok(Ok(telegram::PhotoSendOutcome::Sent(file_id))) => Ok(file_id),
+        Ok(Ok(telegram::PhotoSendOutcome::Failed(reason))) => Err(reason),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(join_error) => Err(format!("group send task failed: {join_error}")),
+    };
+    resolve_group_send(order_pk, &order_code, outcome).await;
+    Ok(())
+}
+
+/// Resolve the 'sending' marker: success stores the Telegram file_id
+/// and marks 'sent'; failure records the reason in `group_send_error`
+/// (Workstream K — never silent) and marks 'failed'.
+async fn resolve_group_send(order_pk: i64, order_code: &str, outcome: Result<String, String>) {
+    let stored = match Order::find(order_pk).await {
+        Ok(Some(stored)) => stored,
+        Ok(None) => {
+            tracing::warn!(
+                order_id = %order_code,
+                "order row gone before its group send resolved"
+            );
+            return;
+        }
+        Err(error) => {
+            tracing::error!(
+                order_id = %order_code,
+                %error,
+                "could not load order to resolve its group-send marker"
+            );
+            return;
+        }
+    };
+    let mut stored = stored;
+    let updated = match outcome {
+        Ok(file_id) => {
+            laravel::model::update!(stored {
+                screenshot_telegram_file_id: file_id,
+                group_send_error: None::<String>,
+                group_send_state: Order::GROUP_SEND_SENT.to_string(),
+            })
+            .await
+        }
+        Err(reason) => {
+            tracing::error!(
+                order_id = %order_code,
+                error = %reason,
+                "order group send failed — screenshot not delivered to Telegram group"
+            );
+            laravel::model::update!(stored {
+                group_send_error: Some(reason),
+                group_send_state: Order::GROUP_SEND_FAILED.to_string(),
+            })
+            .await
+        }
+    };
+    if let Err(error) = updated {
+        tracing::error!(
+            order_id = %order_code,
+            %error,
+            "could not resolve the group-send marker; it stays on 'sending'"
+        );
+    }
 }
 
 /// Source `order_success`.

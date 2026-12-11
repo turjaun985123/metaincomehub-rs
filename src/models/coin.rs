@@ -126,6 +126,13 @@ pub struct Order {
     /// Workstream K: the Telegram error from the last failed group
     /// send for this order (empty = sent fine or not attempted).
     pub group_send_error: Option<String>,
+    /// Decision D1 (2026-12-11): group-send marker — 'sending' is
+    /// persisted before the submit response, then resolved to 'sent'
+    /// or 'failed' by the background send. Stuck 'sending' = process
+    /// died mid-send; never auto-cleared. Empty = legacy/no screenshot.
+    #[default]
+    pub group_send_state: String,
+    pub group_send_started_at: Option<Timestamp>,
     #[default]
     pub status: String,
     pub created_at: Timestamp,
@@ -141,6 +148,24 @@ impl Order {
     pub const STATUS_PENDING: &'static str = "pending";
     pub const STATUS_APPROVED: &'static str = "approved";
     pub const STATUS_CANCELLED: &'static str = "cancelled";
+
+    pub const GROUP_SEND_SENDING: &'static str = "sending";
+    pub const GROUP_SEND_SENT: &'static str = "sent";
+    pub const GROUP_SEND_FAILED: &'static str = "failed";
+
+    /// Display state for the admin panel: the persisted marker, with
+    /// legacy inline-era rows (empty marker) derived from what they
+    /// recorded — a file_id means sent, an error means failed.
+    pub fn group_send_display_state(&self) -> &'static str {
+        match self.group_send_state.as_str() {
+            Self::GROUP_SEND_SENDING => Self::GROUP_SEND_SENDING,
+            Self::GROUP_SEND_SENT => Self::GROUP_SEND_SENT,
+            Self::GROUP_SEND_FAILED => Self::GROUP_SEND_FAILED,
+            _ if !self.screenshot_telegram_file_id.is_empty() => Self::GROUP_SEND_SENT,
+            _ if self.group_send_error.is_some() => Self::GROUP_SEND_FAILED,
+            _ => "",
+        }
+    }
 
     /// Order amount in K, exact decimal (display + message formatting;
     /// kept off f64 so 6dp-era values never drift).

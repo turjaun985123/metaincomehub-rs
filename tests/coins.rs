@@ -1,6 +1,7 @@
 use laravel::http::client::{self, Attachment, Request};
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 
 use app::http::handlers::coins::{mask_number, mask_username};
 use app::models::{Coin, Order, PriceTier, TelegramProfile, User};
@@ -235,13 +236,30 @@ fn masking_matches_source() {
     assert_eq!(mask_number("123"), "***");
 }
 
-// ── Workstream K: order screenshot group-send outcomes are recorded ───
+// ── Decision D1: order screenshot group send is respond-first ───────
+// (Workstream K awaited the send inline; the user approved reversing
+// that on 2026-12-11 with a visible 'sending' marker. These tests
+// assert the new contract with equal-or-stronger checks: the submit
+// returns before a delayed Telegram send completes, and the marker
+// resolves to 'sent'/'failed' with the same recorded outcomes.)
 
 fn app_with_telegram() -> Application {
     app::testing::configure()
         .with_env("TELEGRAM_BOT_TOKEN", "123456:fake-token")
         .with_env("TELEGRAM_GROUP_CHAT_ID", "-1001234567890")
         .create()
+}
+
+/// Poll until the background group send resolves the marker.
+async fn wait_for_group_send() -> Order {
+    for _ in 0..200 {
+        let order = Order::query().first().await.expect("query").expect("order");
+        if order.group_send_state != Order::GROUP_SEND_SENDING && !order.group_send_state.is_empty() {
+            return order;
+        }
+        laravel::task::sleep(50.milliseconds()).await;
+    }
+    panic!("group send marker never resolved");
 }
 
 #[laravel::test(app = app_with_telegram)]
@@ -268,9 +286,12 @@ async fn order_screenshot_group_failure_is_recorded_not_silent(app: Application)
         .await
         .assert_redirect();
 
-    // The order exists (money flow never breaks) but the failure is
-    // visible: no file_id, and the Telegram error is stored on the row.
-    let order = Order::query().first().await.expect("query").expect("order");
+    // The order exists (money flow never breaks) and the background
+    // failure is visible: marker resolved to 'failed', no file_id,
+    // and the Telegram error is stored on the row.
+    let order = wait_for_group_send().await;
+    assert_eq!(order.group_send_state, Order::GROUP_SEND_FAILED);
+    assert!(order.group_send_started_at.is_some());
     assert_eq!(order.screenshot_telegram_file_id, "");
     assert!(
         order
@@ -285,9 +306,13 @@ async fn order_screenshot_group_failure_is_recorded_not_silent(app: Application)
 }
 
 #[laravel::test(app = app_with_telegram)]
-async fn order_screenshot_group_success_saves_file_id(app: Application) {
+async fn order_submit_responds_before_group_send_completes(app: Application) {
+    // The fake Telegram endpoint blocks for 3 s. Under the old inline
+    // design the submit POST would take those 3 s; respond-first
+    // returns immediately and the marker resolves afterwards.
     let _http = client::fake().with("api.telegram.org/*", |request: &Request| {
         if request.url().contains("sendPhoto") {
+            std::thread::sleep(std::time::Duration::from_secs(3));
             client::response().json(json!({
                 "ok": true,
                 "result": { "message_id": 9, "photo": [
@@ -301,6 +326,7 @@ async fn order_screenshot_group_success_saves_file_id(app: Application) {
     let user = make_user(&app).await;
     let (coin, _tier) = make_coin_with_tier().await;
 
+    let started = std::time::Instant::now();
     app.post(format!("/coins/{}/order/submit/", coin.id))
         .acting_as(&user)
         .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
@@ -313,8 +339,17 @@ async fn order_screenshot_group_success_saves_file_id(app: Application) {
         .attach("screenshot", Attachment::fake_image("shot.png", 96, 96))
         .await
         .assert_redirect();
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1500),
+        "submit waited for the Telegram send: {:?}",
+        started.elapsed()
+    );
 
-    let order = Order::query().first().await.expect("query").expect("order");
+    // Background completion stores the file_id and clears the marker
+    // to 'sent' with no recorded error.
+    let order = wait_for_group_send().await;
+    assert_eq!(order.group_send_state, Order::GROUP_SEND_SENT);
+    assert!(order.group_send_started_at.is_some());
     assert_eq!(order.screenshot_telegram_file_id, "ORDER_SHOT_ID");
     assert!(order.group_send_error.is_none());
 }

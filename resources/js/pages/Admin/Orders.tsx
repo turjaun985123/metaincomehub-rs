@@ -17,6 +17,8 @@ export interface AdminOrder {
     created_at: string;
     has_screenshot: boolean;
     group_send_error: string;
+    group_send_state: string;
+    group_send_started_at: string;
 }
 
 export interface OrderCounts {
@@ -268,6 +270,20 @@ export default function AdminOrders({ orders, total, counts, page, pages, status
                                 ) : (
                                     <div className="no-screenshot-placeholder">
                                         <i className="fas fa-file" /> No screenshot
+                                    </div>
+                                )}
+
+                                {order.group_send_state === 'sending' && (
+                                    <div className="adm-note" style={{ margin: '0.75rem 1rem 0' }}>
+                                        <i className="fas fa-paper-plane" /> Sending screenshot to Telegram group
+                                        {order.group_send_started_at ? ` since ${order.group_send_started_at}` : ''}
+                                        …
+                                    </div>
+                                )}
+                                {order.group_send_state === 'failed' && (
+                                    <div className="adm-error" style={{ margin: '0.75rem 1rem 0' }}>
+                                        <i className="fas fa-triangle-exclamation" /> Telegram group send failed
+                                        {order.group_send_error ? `: ${order.group_send_error}` : ''}
                                     </div>
                                 )}
 

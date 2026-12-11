@@ -413,6 +413,13 @@ struct AdminOrderView {
     has_screenshot: bool,
     /// Workstream K: Telegram error from a failed group send ("" = ok).
     group_send_error: String,
+    /// Decision D1: group-send marker — "sending" | "sent" | "failed"
+    /// | "" (no screenshot / not attempted). Legacy rows derive it.
+    group_send_state: String,
+    /// When the background send started ("" when unknown) — a
+    /// 'sending' marker with an old start time means the process
+    /// died mid-send.
+    group_send_started_at: String,
 }
 
 async fn order_view(order: &crate::models::Order) -> AdminOrderView {
@@ -458,6 +465,12 @@ fn order_view_loaded(order: &crate::models::Order, coins: &[Coin], profiles: &[T
         created_at: crate::services::telegram::fmt_timestamp(&order.created_at, "%b %d, %Y %H:%M"),
         has_screenshot: !order.screenshot_telegram_file_id.is_empty() || !order.screenshot_url.is_empty(),
         group_send_error: order.group_send_error.clone().unwrap_or_default(),
+        group_send_state: order.group_send_display_state().to_string(),
+        group_send_started_at: order
+            .group_send_started_at
+            .as_ref()
+            .map(|at| crate::services::telegram::fmt_timestamp(at, "%b %d, %Y %H:%M"))
+            .unwrap_or_default(),
     }
 }
 

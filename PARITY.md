@@ -1227,3 +1227,40 @@ except the realtime additions; no endpoint semantics changed.
   carried with CACHE_STORE=memory, live DB preserved untouched,
   recover.sh repointed; migration 000017 still pending next start).
   Site left OFF per user order.
+
+## Decision D1 shipped — order submit respond-first (2026-12-11)
+
+User approved D1 from the deep backend analysis on 2026-12-11
+("D1 approve — order submit fast koro, sending marker shoho"),
+reversing Workstream K's inline-await design. Order + payment rows
+commit, the response returns immediately, and the Telegram group
+send runs in `laravel::task::background` holding the screenshot
+bytes in memory only (never on disk — the main rule stands; a
+queued job still cannot hold the bytes).
+
+Marker semantics (migration 000018, both drivers):
+`orders.group_send_state` is persisted as 'sending' (with
+`group_send_started_at`) BEFORE the response, then resolved by the
+background task to 'sent' (file_id stored, error cleared) or
+'failed' (Telegram reason in `group_send_error`, Workstream K
+never-silent rule kept). Panics inside the send are caught via the
+inner join handle and recorded as failed; if background admission
+itself is refused (shutdown), the marker resolves to failed with
+that reason. Admin order detail + list show sending… (with since
+time) / sent / failed distinctly; legacy inline-era rows (empty
+marker) derive sent/failed from file_id/error.
+
+Process-death trade-off, stated plainly: if the process dies
+mid-send (hard kill, VM replacement — graceful shutdown waits for
+background work), the screenshot bytes are lost and the order's
+marker stays on 'sending' forever. That stuck marker is the point:
+the loss is visible in the admin panel ("ask the buyer to send it
+again") instead of the original silent failure. It is deliberately
+never auto-cleared.
+
+Tests: the two Workstream K inline tests were rewritten to the new
+contract with equal-or-stronger assertions (submit returns in
+<1.5 s against a 3 s-delayed fake Telegram send; marker then
+resolves to 'sent' with file_id, or 'failed' with the recorded
+error), plus admin-props coverage of sending/sent/failed and both
+legacy derivations.

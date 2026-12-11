@@ -766,3 +766,61 @@ async fn malformed_coin_json_payloads_keep_existing_children(app: Application) {
         );
     }
 }
+
+// ── Decision D1: admin props expose the group-send marker states ────
+
+#[laravel::test]
+async fn order_detail_props_expose_group_send_states(app: Application) {
+    let admin = make_user("d1-admin@telegram.local", true).await;
+    let coin = make_coin().await;
+
+    let cases: [(&str, &str, &str, Option<&str>, &str); 5] = [
+        // (order_id, persisted state, file_id, error, expected display)
+        ("MIH-D1SEND01", Order::GROUP_SEND_SENDING, "", None, "sending"),
+        ("MIH-D1SENT01", Order::GROUP_SEND_SENT, "SHOT_ID", None, "sent"),
+        (
+            "MIH-D1FAIL01",
+            Order::GROUP_SEND_FAILED,
+            "",
+            Some("Forbidden: bot is not a member"),
+            "failed",
+        ),
+        // Legacy inline-era rows: empty marker, derived display state.
+        ("MIH-D1LEGS01", "", "OLD_SHOT_ID", None, "sent"),
+        ("MIH-D1LEGF01", "", "", Some("chat not found"), "failed"),
+    ];
+    for (order_id, state, file_id, error, expected) in cases {
+        create!(Order {
+            order_id: order_id.to_string(),
+            coin_id: coin.id,
+            telegram_username: "@buyer",
+            coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
+            status: Order::STATUS_PENDING.to_string(),
+            screenshot_telegram_file_id: file_id.to_string(),
+            group_send_error: error.map(str::to_string),
+            group_send_state: state.to_string(),
+            group_send_started_at: Some::<laravel::time::Timestamp>(laravel::now().into()),
+        })
+        .await
+        .expect("order");
+
+        app.get(format!("/admin/orders/{order_id}/"))
+            .acting_as(&admin)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .component("Admin/OrderDetail")
+            .equals("order.group_send_state", expected);
+    }
+
+    // The list carries the marker too (newest first: legacy-failed on top).
+    app.get("/admin/orders/")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/Orders")
+        .equals("orders.0.group_send_state", "failed")
+        .equals("orders.4.group_send_state", "sending");
+}
