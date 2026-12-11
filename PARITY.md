@@ -1172,3 +1172,10 @@ decisions owed by the user were left untouched.
   new == current rejected, and verify+update+revocations are one
   transaction with the user row locked and set-based revocation
   deletes.
+- Evidence: HEAD `7314633`, CI run 48789790198 job-level — Rust ✓,
+  Rust (SQLite) ✓, Frontend ✓, Artifact ✓, Artifact SQLite ✓,
+  Security audit ✓, Dependency advisories ✗ (known npm item,
+  decision 8). SQLite artifact sha256-verified and deploy-prepared
+  at `~/workspace/mih-host/app/metaincomehub-rs-sqlite-7314633/`
+  (.env carried, live DB preserved, recover.sh repointed; migration
+  000017 runs on next start). Site left OFF per user order.
