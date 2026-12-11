@@ -77,9 +77,7 @@ async fn admin_events_stream_emits_snapshot(app: Application) {
     .expect("broadcast");
 
     let response = app.get("/admin/events/?max_ticks=1").acting_as(&admin).await;
-    response
-        .assert_ok()
-        .assert_header("content-type", "text/event-stream");
+    response.assert_ok().assert_header("content-type", "text/event-stream");
     let body = response.text();
     assert!(body.contains("event: orders"), "orders event missing: {body}");
     assert!(body.contains("\"pending\":1"), "pending count wrong: {body}");
