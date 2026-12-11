@@ -229,7 +229,7 @@ async fn webhook_is_post_only(app: Application) {
 
 #[test]
 fn masking_matches_source() {
-    assert_eq!(mask_username("seller"), "s***r");
+    assert_eq!(mask_username("seller"), "s****r");
     assert_eq!(mask_username("ab"), "a*");
     assert_eq!(mask_username("a"), "a");
     assert_eq!(mask_number("01712345678"), "********678");

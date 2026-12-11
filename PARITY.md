@@ -1297,7 +1297,7 @@ buyer/seller, every hit reviewed in context):
   (coins.rs, admin_orders.rs, audit_mediums.rs,
   realtime_perf.rs, telegram.rs unit test) with assertions
   updated at equal strength (incl. mask_username("seller") ==
-  "s***r").
+  "s****r").
 - Already correct, kept: Coins/Detail.tsx `.seller-note` tip
   (addressed to the selling user; class name from the source
   template).
