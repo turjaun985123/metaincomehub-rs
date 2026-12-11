@@ -76,10 +76,8 @@ async fn admin_events_stream_emits_snapshot(app: Application) {
     .await
     .expect("broadcast");
 
-    let response = app
-        .get("/admin/events/?max_ticks=1")
-        .acting_as(&admin)
-        .await
+    let response = app.get("/admin/events/?max_ticks=1").acting_as(&admin).await;
+    response
         .assert_ok()
         .assert_header("content-type", "text/event-stream");
     let body = response.text();
@@ -90,7 +88,10 @@ async fn admin_events_stream_emits_snapshot(app: Application) {
         "latest order id wrong: {body}"
     );
     assert!(body.contains("event: broadcast"), "broadcast event missing: {body}");
-    assert!(body.contains(&format!("\"id\":{}", broadcast.id)), "broadcast id: {body}");
+    assert!(
+        body.contains(&format!("\"id\":{}", broadcast.id)),
+        "broadcast id: {body}"
+    );
     assert!(body.contains("\"sent\":4"), "broadcast progress wrong: {body}");
     let _ = pending;
 }

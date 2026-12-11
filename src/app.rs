@@ -1,9 +1,9 @@
 use laravel::cookie::EncryptCookies;
-use laravel::http::layer;
-use tower_http::compression::CompressionLayer;
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::layer;
 use laravel::http::middleware::SecurityHeaders;
 use laravel::{Application, inertia, model};
+use tower_http::compression::CompressionLayer;
 
 use crate::http::middleware::{
     HandleInertiaRequests, admin_panel_gate, ban_check, extra_security_headers, telegram_check, telegram_framing,

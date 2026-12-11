@@ -3,8 +3,7 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin, admin_auth, admin_configs, admin_events, admin_instagram, admin_users, coins, home, instagram, links,
-    payments,
-    telegram_auth,
+    payments, telegram_auth,
 };
 
 pub fn routes(route: &mut Router) {

@@ -649,8 +649,7 @@ async fn build_download_workbook(session: &SubmissionSession, target: &Date) -> 
     // (audit P-M8; was one query per submission), preserving the
     // per-submission line order the workbook renders.
     let submission_ids: Vec<i64> = submissions.iter().map(|submission| submission.id).collect();
-    let mut lines_by_submission: std::collections::HashMap<i64, Vec<SubmissionLine>> =
-        std::collections::HashMap::new();
+    let mut lines_by_submission: std::collections::HashMap<i64, Vec<SubmissionLine>> = std::collections::HashMap::new();
     for chunk in submission_ids.chunks(500) {
         let lines = SubmissionLine::query()
             .filter(SubmissionLine::submission_id.is_in(chunk.to_vec()))
