@@ -290,7 +290,7 @@ async fn make_order(coin: &Coin, order_id: &str, status: &str) -> Order {
     let order = create!(Order {
         order_id: order_id.to_string(),
         coin_id: coin.id,
-        telegram_username: "@buyer",
+        telegram_username: "@seller",
         coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
         total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
         status: status.to_string(),

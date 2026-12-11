@@ -86,7 +86,7 @@ export default function AdminOrderDetail({ order, payments, screenshot_url }: Pr
                         <div className="adm-note" style={{ margin: '0.75rem 1rem 0' }}>
                             <i className="fas fa-paper-plane" /> Sending screenshot to the Telegram group
                             {order.group_send_started_at ? ` since ${order.group_send_started_at}` : ''}… If this stays
-                            here, the server stopped mid-send and the screenshot was not delivered — ask the buyer to
+                            here, the server stopped mid-send and the screenshot was not delivered — ask the seller to
                             send it again.
                         </div>
                     )}

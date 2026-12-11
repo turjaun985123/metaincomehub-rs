@@ -20,7 +20,7 @@ async fn make_order(coin: &Coin, order_id: &str, status: &str) -> Order {
     create!(Order {
         order_id: order_id.to_string(),
         coin_id: coin.id,
-        telegram_username: "@buyer",
+        telegram_username: "@seller",
         coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
         total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
         status: status.to_string(),
@@ -392,7 +392,7 @@ async fn coin_reorder_merges_visible_order_around_hidden_coins(app: Application)
 async fn coin_reorder_drives_the_public_home_order(app: Application) {
     // The public home list sorts by the same `order` column the
     // reorder endpoint rewrites, so a list-page reorder is exactly
-    // what buyers see.
+    // what sellers see.
     let admin = make_user("coins-reorder-pub-admin@telegram.local", true).await;
     let viewer = make_user("coins-reorder-viewer@telegram.local", false).await;
     create!(TelegramProfile {
@@ -520,16 +520,16 @@ async fn coin_tier_start_below_one_k_is_accepted(app: Application) {
 
     // Calculator: 500 raw coins = 0.5K at 1 per K — the exact total
     // is 0.5 × 1 = 0.5 (hand-computed Decimal expectation).
-    let buyer = make_user("tierlow-buyer@telegram.local", false).await;
+    let seller = make_user("tierlow-seller@telegram.local", false).await;
     create!(app::models::TelegramProfile {
-        user_id: buyer.id as i64,
+        user_id: seller.id as i64,
         telegram_id: 777002,
-        username: "tierlowbuyer",
+        username: "tierlowseller",
     })
     .await
     .expect("profile");
     app.get(format!("/coins/api/calculate/?coin_id={}&amount=500", coin.id))
-        .acting_as(&buyer)
+        .acting_as(&seller)
         .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
         .cookie("tg_web_check", "gate-token")
         .await
@@ -558,14 +558,14 @@ async fn orders_list_and_detail_render(app: Application) {
 async fn quick_action_on_decided_order_changes_nothing_and_sends_no_dm(app: Application) {
     // Audit B-H2 (admin half): only PENDING orders may transition. A
     // quick action on an approved order must not flip it, must not
-    // count as a transition, and must not DM the buyer again.
+    // count as a transition, and must not DM the seller again.
     let http = client::fake().with("api.telegram.org/*", json!({ "ok": true, "result": {} }));
     let admin = make_user("qa2-admin@telegram.local", true).await;
-    let buyer = make_user("qa2-buyer@telegram.local", false).await;
+    let seller = make_user("qa2-seller@telegram.local", false).await;
     create!(TelegramProfile {
-        user_id: buyer.id as i64,
+        user_id: seller.id as i64,
         telegram_id: 606060,
-        username: "decidedbuyer",
+        username: "decidedseller",
     })
     .await
     .expect("profile");
@@ -573,8 +573,8 @@ async fn quick_action_on_decided_order_changes_nothing_and_sends_no_dm(app: Appl
     create!(Order {
         order_id: "MIH-DECIDED".to_string(),
         coin_id: coin.id,
-        telegram_username: "@decidedbuyer".to_string(),
-        user_id: Some(buyer.id as i64),
+        telegram_username: "@decidedseller".to_string(),
+        user_id: Some(seller.id as i64),
         coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
         total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
         status: "approved".to_string(),
@@ -793,7 +793,7 @@ async fn order_detail_props_expose_group_send_states(app: Application) {
         create!(Order {
             order_id: order_id.to_string(),
             coin_id: coin.id,
-            telegram_username: "@buyer",
+            telegram_username: "@seller",
             coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
             total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
             status: Order::STATUS_PENDING.to_string(),

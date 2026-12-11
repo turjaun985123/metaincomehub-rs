@@ -170,7 +170,7 @@ improvement over source, same visual theme).
   with the Wave 6 fix round.
 - Wave 8a: custom admin part 1 — dashboard, order card list (filter/search/10-per-page) +
   detail, quick-action endpoint at the source URL with the source JSON contract, bulk
-  approve/cancel with buyer notifications, coin CRUD with price-tier/receiver inlines,
+  approve/cancel with seller notifications, coin CRUD with price-tier/receiver inlines,
   toggle-sender-token, delete approved/cancelled orders per coin, coin photos (Wave 4.5).
 - Wave 8b: custom admin part 2 — sessions CRUD + toggle, submissions list +
   delete-except-last, pick-date download (xlsx, duplicate highlighting) and
@@ -987,7 +987,7 @@ Coins / Telegram / bot / auth fixes from the 2026-12-09 audit
   must equal the configured group chat id, otherwise the callback is
   ignored; only a PENDING order may transition — approve/reject on a
   non-pending order answers the callback but edits nothing and sends
-  no buyer DM.
+  no seller DM.
 - **B-H4a** — when the order insert fails on the screenshot-hash
   UNIQUE backstop (sibling migration), `submit_order` returns the
   same friendly duplicate-screenshot outcome as the pre-check
@@ -1006,7 +1006,7 @@ Coins / Telegram / bot / auth fixes from the 2026-12-09 audit
   immediate retry is allowed. The user-facing generic message is
   unchanged.
 - **B-M1/B-M2 (logging half)** — `send_order_status_notification`
-  logs an error with order context when the buyer DM is not
+  logs an error with order context when the seller DM is not
   delivered, and `send_excel_to_group` now checks the HTTP status
   and Telegram `ok` field and logs failures instead of discarding
   the result. No behaviour change beyond logging.
@@ -1031,7 +1031,7 @@ Admin / Instagram / broadcast / performance fixes from the
   000010 — per-payment amounts now keep 6dp like order totals.
 - **B-H2 (admin half)** — admin quick-action and bulk order actions
   transition only PENDING orders, via a conditional update: a stale
-  action on a decided order changes nothing, sends no buyer DM, and
+  action on a decided order changes nothing, sends no seller DM, and
   reports itself as not-transitioned; the bulk count is the number
   actually transitioned.
 - **B-H5** — broadcast delivery claiming: the admin send endpoint
@@ -1149,7 +1149,7 @@ decisions owed by the user were left untouched.
 - **P-M7** — bulk order approve/cancel dispatches one
   `NotifyOrderStatuses` queue job for the transitioned orders
   instead of awaiting a Telegram round-trip per order in-request.
-  (The queue worker must be running for buyer DMs, as with
+  (The queue worker must be running for seller DMs, as with
   broadcasts — HOSTING.md already requires it.)
 - **D-M4** — `Referrer-Policy: strict-origin-when-cross-origin` on
   web+api responses; HSTS `max-age=31536000` (no
@@ -1254,7 +1254,7 @@ Process-death trade-off, stated plainly: if the process dies
 mid-send (hard kill, VM replacement — graceful shutdown waits for
 background work), the screenshot bytes are lost and the order's
 marker stays on 'sending' forever. That stuck marker is the point:
-the loss is visible in the admin panel ("ask the buyer to send it
+the loss is visible in the admin panel ("ask the seller to send it
 again") instead of the original silent failure. It is deliberately
 never auto-cleared.
 
@@ -1273,3 +1273,34 @@ legacy derivations.
   carried from e9f679a, live DB preserved untouched, recover.sh
   repointed; migrations 000017 + 000018 apply on next start).
   Site left OFF per user order.
+
+## Terminology ruling — buyer = owner, seller = user (2026-12-11)
+
+User ruling 2026-12-11: "ekhane buyer ami ar seller holo user" —
+the BUYER is the owner/admin; the SELLER is the user. Users sell
+coins and Instagram work TO the owner. Any copy calling the user
+the "buyer" (or the owner the "seller") is wrong and must be
+flipped; future copy must use seller for the user.
+
+Sweep of src/, resources/js/, tests/ (case-insensitive
+buyer/seller, every hit reviewed in context):
+- User-facing fixed: Admin/OrderDetail.tsx D1 sending banner
+  "ask the buyer to send it again" → "ask the seller to send it
+  again"; Admin/Coins.tsx reorder hint "the order buyers see" →
+  "the order sellers see"; telegram.rs status-DM failure log
+  "not delivered to the buyer" → "…to the seller".
+- Comments/doc comments flipped: admin.rs (bulk notifications),
+  coins.rs (callback no-op + notify), telegram.rs
+  (notify_order_status, send_order_status_notification),
+  jobs/notify_order_statuses.rs.
+- Test fixtures/identifiers renamed buyer → seller throughout
+  (coins.rs, admin_orders.rs, audit_mediums.rs,
+  realtime_perf.rs, telegram.rs unit test) with assertions
+  updated at equal strength (incl. mask_username("seller") ==
+  "s***r").
+- Already correct, kept: Coins/Detail.tsx `.seller-note` tip
+  (addressed to the selling user; class name from the source
+  template).
+- No behaviour, route, or schema change. Earlier entries in
+  this file that said "buyer DM" etc. were updated to the
+  corrected terminology in the same sweep.

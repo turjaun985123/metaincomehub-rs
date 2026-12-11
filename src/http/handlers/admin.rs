@@ -672,7 +672,7 @@ pub async fn order_quick_action(
 }
 
 /// Bulk approve/cancel for selected orders (source OrderAdmin actions);
-/// every transitioned order notifies its buyer — via the queue (audit
+/// every transitioned order notifies its seller — via the queue (audit
 /// P-M7), so the request never waits on per-order Telegram round-trips.
 pub async fn orders_bulk(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
     require_admin(&user)?;
@@ -689,7 +689,7 @@ pub async fn orders_bulk(user: Authenticated<User>, request: Request) -> laravel
         .map(|items| items.iter().filter_map(|v| v.as_i64()).collect())
         .unwrap_or_default();
     // Only PENDING orders transition (audit B-H2); the reported count
-    // is the number actually transitioned, and only those buyers are
+    // is the number actually transitioned, and only those sellers are
     // notified.
     let mut transitioned: Vec<i64> = Vec::new();
     for id in ids {

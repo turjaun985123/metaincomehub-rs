@@ -9,8 +9,8 @@ use app::models::{Coin, Order, PriceTier, TelegramProfile, User};
 async fn make_user(app: &Application) -> User {
     let _ = app;
     let user = create!(User {
-        name: "Buyer",
-        email: "buyer@telegram.local",
+        name: "Seller",
+        email: "seller@telegram.local",
         password: "password-password",
     })
     .await
@@ -21,7 +21,7 @@ async fn make_user(app: &Application) -> User {
     create!(TelegramProfile {
         user_id: user.id as i64,
         telegram_id: 777001,
-        username: "buyer",
+        username: "seller",
     })
     .await
     .expect("profile");
@@ -229,7 +229,7 @@ async fn webhook_is_post_only(app: Application) {
 
 #[test]
 fn masking_matches_source() {
-    assert_eq!(mask_username("buyer"), "b***r");
+    assert_eq!(mask_username("seller"), "s***r");
     assert_eq!(mask_username("ab"), "a*");
     assert_eq!(mask_username("a"), "a");
     assert_eq!(mask_number("01712345678"), "********678");
@@ -278,7 +278,7 @@ async fn order_screenshot_group_failure_is_recorded_not_silent(app: Application)
         .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
         .cookie("tg_web_check", "gate-token")
         .form([
-            ("telegram_username", "@buyer"),
+            ("telegram_username", "@seller"),
             ("coin_amount", "5"),
             ("total_amount", "250.00"),
         ])
@@ -332,7 +332,7 @@ async fn order_submit_responds_before_group_send_completes(app: Application) {
         .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
         .cookie("tg_web_check", "gate-token")
         .form([
-            ("telegram_username", "@buyer"),
+            ("telegram_username", "@seller"),
             ("coin_amount", "5"),
             ("total_amount", "250.00"),
         ])
@@ -372,7 +372,7 @@ async fn submit_order_form(
         .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
         .cookie("tg_web_check", "gate-token")
         .form([
-            ("telegram_username", "@buyer"),
+            ("telegram_username", "@seller"),
             ("coin_amount", amount_k),
             ("total_amount", total),
         ])
@@ -484,7 +484,7 @@ async fn make_order_direct(coin_id: i64, order_id: &str, status: &str, user_id: 
     create!(Order {
         order_id: order_id.to_string(),
         coin_id,
-        telegram_username: "@buyer".to_string(),
+        telegram_username: "@seller".to_string(),
         user_id,
         coin_amount: dec("5000"),
         total_amount: dec("250.00"),
@@ -544,7 +544,7 @@ async fn webhook_order_callbacks_require_group_chat_and_pending_status(app: Appl
     assert_eq!(dms_after_approve, 1);
 
     // (b) Reject on the now-approved order: no-op — status unchanged,
-    // no further caption edit, no further buyer DM.
+    // no further caption edit, no further seller DM.
     app.post("/coins/telegram/webhook/")
         .header("x-telegram-bot-api-secret-token", "test-secret")
         .json(order_callback("MIH-CALLBK1", "reject", -1001234567890))
@@ -665,7 +665,7 @@ async fn duplicate_screenshot_submit_is_friendly_and_creates_one_order(app: Appl
             .with_session(serde_json::json!({ "tg_web_token": "gate-token" }))
             .cookie("tg_web_check", "gate-token")
             .form([
-                ("telegram_username", "@buyer"),
+                ("telegram_username", "@seller"),
                 ("coin_amount", "5"),
                 ("total_amount", "250.00"),
             ])

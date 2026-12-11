@@ -34,7 +34,7 @@ async fn make_order(coin: &Coin, order_id: &str, status: &str) -> Order {
     create!(Order {
         order_id: order_id.to_string(),
         coin_id: coin.id,
-        telegram_username: "@buyer",
+        telegram_username: "@seller",
         coin_amount: "5000".parse::<laravel::numeric::Decimal>().expect("decimal"),
         total_amount: "250.00".parse::<laravel::numeric::Decimal>().expect("decimal"),
         status: status.to_string(),
@@ -142,11 +142,11 @@ async fn social_links_cache_invalidates_on_admin_delete(app: Application) {
 
 #[laravel::test]
 async fn coins_home_batches_tiers_and_receivers(app: Application) {
-    let user = make_user("batch-buyer@telegram.local", false).await;
+    let user = make_user("batch-seller@telegram.local", false).await;
     create!(TelegramProfile {
         user_id: user.id as i64,
         telegram_id: 777002,
-        username: "batchbuyer",
+        username: "batchseller",
     })
     .await
     .expect("profile");

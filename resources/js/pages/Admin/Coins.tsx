@@ -341,7 +341,7 @@ export default function AdminCoins({ coins, hidden_coins }: Props) {
                 <p className="adm-muted" style={{ marginBottom: '1.5rem' }}>
                     Upload a custom photo per coin. It appears in the coin&apos;s icon slot on the store cards; coins
                     without a photo keep the default coin icon. Images only, up to 5 MB. Drag a coin by its grip — or
-                    use the ↑ / ↓ buttons — to change the order buyers see.
+                    use the ↑ / ↓ buttons — to change the order sellers see.
                 </p>
 
                 {flash?.error && <div className="adm-error">{flash.error}</div>}

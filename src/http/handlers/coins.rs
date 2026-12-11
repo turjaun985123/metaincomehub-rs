@@ -959,7 +959,7 @@ async fn process_webhook_update(
 
     // Audit S-F3/B-H2: only a PENDING order may transition — a stale
     // keyboard or redelivery acting on an approved/cancelled order is
-    // a no-op (answer the callback, edit nothing, send no buyer DM).
+    // a no-op (answer the callback, edit nothing, send no seller DM).
     if order.status != Order::STATUS_PENDING {
         telegram::answer_callback(bot_token, callback_id, "Order already handled.").await?;
         return Ok(json_response(200, json!({ "ok": true })));
@@ -976,7 +976,7 @@ async fn process_webhook_update(
     .await?;
     telegram::answer_callback(bot_token, callback_id, answer).await?;
 
-    // Rebuild caption + keyboard and notify the buyer (source reloads the
+    // Rebuild caption + keyboard and notify the seller (source reloads the
     // order with coin + profile first).
     let coin = Coin::find(order.coin_id).await?;
     let payments = OrderPayment::query()

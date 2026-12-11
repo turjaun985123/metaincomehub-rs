@@ -1,4 +1,4 @@
-//! Queue job for bulk order-action buyer notifications (audit
+//! Queue job for bulk order-action seller notifications (audit
 //! P-M7): bulk approve/cancel used to await one Telegram HTTP
 //! round-trip per order inside the admin's request — 100 orders meant
 //! 100 sequential calls and partial completion on timeout. The
@@ -26,7 +26,7 @@ impl NotifyOrderStatuses {
                 continue;
             };
             if let Err(error) = telegram::notify_order_status(bot_token, &order).await {
-                // One buyer's failed DM must not stop the rest.
+                // One seller's failed DM must not stop the rest.
                 tracing::warn!(%error, order_id, "bulk order status notification failed");
             }
         }

@@ -545,7 +545,7 @@ pub async fn send_photo(
         .map(str::to_string))
 }
 
-/// Load an order's relations and send the buyer their status
+/// Load an order's relations and send the seller their status
 /// notification (source `send_order_status_notification(order)` as used
 /// by the admin quick-action and bulk actions).
 pub async fn notify_order_status(bot_token: &str, order: &crate::models::Order) -> laravel::Result<()> {
@@ -843,7 +843,7 @@ pub async fn edit_message_caption(
 }
 
 /// Source `send_order_status_notification`: stylish personal message to the
-/// buyer when an order is approved/cancelled. No-op without a chat id.
+/// seller when an order is approved/cancelled. No-op without a chat id.
 pub async fn send_order_status_notification(
     bot_token: &str,
     chat_id: Option<i64>,
@@ -884,7 +884,7 @@ pub async fn send_order_status_notification(
             method = "sendMessage",
             order_id = %parts.order_id,
             chat_id,
-            "order status notification was not delivered to the buyer"
+            "order status notification was not delivered to the seller"
         );
     }
     Ok(())
@@ -1270,7 +1270,7 @@ mod tests {
     fn order_message_matches_source_shape() {
         let parts = OrderMessageParts {
             order_id: "MIH-ABC1234567".to_string(),
-            telegram_username: "@buyer_one".to_string(),
+            telegram_username: "@seller_one".to_string(),
             user_telegram_id: Some(42),
             coin_name: "PopCoin".to_string(),
             sender_token: String::new(),
@@ -1283,7 +1283,7 @@ mod tests {
         };
         let msg = build_order_message(&parts);
         assert!(msg.starts_with("⏳ *New Order* `#MIH-ABC1234567`"), "{msg}");
-        assert!(msg.contains("👤 *User:* @buyer\\_one"), "{msg}");
+        assert!(msg.contains("👤 *User:* @seller\\_one"), "{msg}");
         assert!(msg.contains("🆔 *ID:* `42`"), "{msg}");
         assert!(msg.contains("📊 *Amount:* `5.50K`"), "{msg}");
         assert!(msg.contains("  bKash: `01700000000`"), "{msg}");
