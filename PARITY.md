@@ -1264,3 +1264,12 @@ contract with equal-or-stronger assertions (submit returns in
 resolves to 'sent' with file_id, or 'failed' with the recorded
 error), plus admin-props coverage of sending/sent/failed and both
 legacy derivations.
+- Evidence: HEAD `f979dea` (implementation `de35284` + fix rounds
+  `c2e08c9`, `f979dea`), CI run 48815675551 job-level — Rust ✓,
+  Rust (SQLite) ✓, Frontend ✓, Artifact ✓, Artifact SQLite ✓,
+  Security audit ✓, Dependency advisories ✗ (known npm item).
+  SQLite artifact sha256-verified, deploy-prepared at
+  `~/workspace/mih-host/app/metaincomehub-rs-sqlite-f979dea/` (.env
+  carried from e9f679a, live DB preserved untouched, recover.sh
+  repointed; migrations 000017 + 000018 apply on next start).
+  Site left OFF per user order.
