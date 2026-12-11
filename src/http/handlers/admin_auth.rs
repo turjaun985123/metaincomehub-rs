@@ -564,7 +564,8 @@ pub async fn change_password(auth: Auth<User>, request: Request) -> laravel::Res
             return Ok(Redirect::to("/admin/security/").into_response());
         }
 
-        auth.update_password(&password).await?;
+        let new_password: laravel::hash::Password = password.as_str().into();
+        auth.update_password(&new_password).await?;
 
         BotAdminSession::query()
             .filter(BotAdminSession::user_id.eq(user_id as i64))

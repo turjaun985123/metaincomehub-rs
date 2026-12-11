@@ -13,8 +13,8 @@ use serde_json::json;
 
 use app::jobs::notify_order_statuses::NotifyOrderStatuses;
 use app::models::{
-    Coin, Order, OrderPayment, PriceTier, ProcessedTelegramUpdate, Submission, SubmissionLine,
-    SubmissionPayment, SubmissionSession, TelegramProfile, User,
+    Coin, Order, OrderPayment, PriceTier, ProcessedTelegramUpdate, Submission, SubmissionLine, SubmissionPayment,
+    SubmissionSession, TelegramProfile, User,
 };
 use app::services::telegram::{self, TelegramUserData};
 
@@ -92,14 +92,20 @@ async fn session_toggle_flips_once_per_click(app: Application) {
         .acting_as(&admin)
         .await
         .assert_redirect_to("/admin/sessions/");
-    let stored = SubmissionSession::find(session.id).await.expect("query").expect("session");
+    let stored = SubmissionSession::find(session.id)
+        .await
+        .expect("query")
+        .expect("session");
     assert!(!stored.is_active);
 
     app.post(format!("/admin/sessions/{}/toggle/", session.id))
         .acting_as(&admin)
         .await
         .assert_redirect_to("/admin/sessions/");
-    let stored = SubmissionSession::find(session.id).await.expect("query").expect("session");
+    let stored = SubmissionSession::find(session.id)
+        .await
+        .expect("query")
+        .expect("session");
     assert!(stored.is_active);
 }
 
@@ -154,17 +160,13 @@ async fn get_or_create_adopts_orphan_user_and_is_idempotent(_app: Application) {
         language_code: "en".to_string(),
         is_premium: false,
     };
-    let (user, profile, created) = telegram::get_or_create_telegram_user(&data)
-        .await
-        .expect("adopt");
+    let (user, profile, created) = telegram::get_or_create_telegram_user(&data).await.expect("adopt");
     assert!(created);
     assert_eq!(user.id, orphan.id);
     assert_eq!(profile.user_id, orphan.id as i64);
 
     // Second contact returns the same pair, creating nothing.
-    let (user2, profile2, created2) = telegram::get_or_create_telegram_user(&data)
-        .await
-        .expect("again");
+    let (user2, profile2, created2) = telegram::get_or_create_telegram_user(&data).await.expect("again");
     assert!(!created2);
     assert_eq!(user2.id, orphan.id);
     assert_eq!(profile2.id, profile.id);
@@ -193,10 +195,7 @@ async fn duplicate_webhook_update_runs_once(app: Application) {
         .assert_ok();
     // Telegram redelivers the identical update: acknowledged, but
     // the welcome message is not sent a second time.
-    app.post("/coins/telegram/webhook/")
-        .json(update)
-        .await
-        .assert_ok();
+    app.post("/coins/telegram/webhook/").json(update).await.assert_ok();
 
     assert_eq!(TelegramProfile::query().count().await.expect("count"), 1);
     http.assert_sent_count(1);
@@ -418,9 +417,7 @@ async fn bulk_action_dispatches_notification_job(app: Application) {
 
     // One job carrying exactly the transitioned orders.
     queue.assert_pushed_times::<NotifyOrderStatuses>(1);
-    queue.assert_pushed_where::<NotifyOrderStatuses>(|job| {
-        job.order_ids == vec![first.id, second.id]
-    });
+    queue.assert_pushed_where::<NotifyOrderStatuses>(|job| job.order_ids == vec![first.id, second.id]);
 }
 
 // ── D-M4: security headers ─────────────────────────────────────────

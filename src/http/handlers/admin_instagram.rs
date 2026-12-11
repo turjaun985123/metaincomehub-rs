@@ -540,10 +540,7 @@ pub async fn submissions_delete_except_last(user: Authenticated<User>, request: 
                 .filter(crate::models::SubmissionPayment::submission_id.is_in(chunk))
                 .delete()
                 .await?;
-            deleted += Submission::query()
-                .filter(Submission::id.is_in(chunk))
-                .delete()
-                .await?;
+            deleted += Submission::query().filter(Submission::id.is_in(chunk)).delete().await?;
         }
         Ok(deleted)
     })

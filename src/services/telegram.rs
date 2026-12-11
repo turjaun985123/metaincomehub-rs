@@ -1060,11 +1060,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 /// instead of buffering the whole file in memory. The bot token and
 /// the `api.telegram.org/file/bot…` URL never reach the browser.
 /// `None` = Telegram has no such file (callers answer 404).
-pub async fn proxy_file(
-    bot_token: &str,
-    file_id: &str,
-    cache_control: &str,
-) -> laravel::Result<Option<Response>> {
+pub async fn proxy_file(bot_token: &str, file_id: &str, cache_control: &str) -> laravel::Result<Option<Response>> {
     if bot_token.is_empty() || file_id.is_empty() {
         return Ok(None);
     }
@@ -1110,8 +1106,7 @@ const UPDATE_CLAIM_STALE_MINUTES: i64 = 5;
 const UPDATE_DEDUP_RETENTION_DAYS: i64 = 7;
 
 pub async fn claim_telegram_update(update_id: i64) -> laravel::Result<UpdateClaim> {
-    let prune_before: laravel::time::Timestamp =
-        (laravel::now() - UPDATE_DEDUP_RETENTION_DAYS.days()).into();
+    let prune_before: laravel::time::Timestamp = (laravel::now() - UPDATE_DEDUP_RETENTION_DAYS.days()).into();
     let _ = ProcessedTelegramUpdate::query()
         .filter(ProcessedTelegramUpdate::created_at.lt(prune_before))
         .delete()
@@ -1140,8 +1135,7 @@ pub async fn claim_telegram_update(update_id: i64) -> laravel::Result<UpdateClai
             }
             // Stale-claim takeover, conditional so two redeliveries
             // cannot both win it.
-            let stale_before: laravel::time::Timestamp =
-                (laravel::now() - UPDATE_CLAIM_STALE_MINUTES.minutes()).into();
+            let stale_before: laravel::time::Timestamp = (laravel::now() - UPDATE_CLAIM_STALE_MINUTES.minutes()).into();
             let taken = update!(ProcessedTelegramUpdate::query()
                 .filter(ProcessedTelegramUpdate::id.eq(existing.id))
                 .filter(ProcessedTelegramUpdate::completed_at.is_null())

@@ -1040,7 +1040,10 @@ pub async fn coin_toggle_sender_token(user: Authenticated<User>, Params(id): Par
             return Ok(admin_json(200, json!({ "ok": true, "value": value, "label": label })));
         }
     }
-    Ok(admin_json(409, json!({ "ok": false, "error": "Coin changed — try again" })))
+    Ok(admin_json(
+        409,
+        json!({ "ok": false, "error": "Coin changed — try again" }),
+    ))
 }
 
 /// Hide coin toggle (user order 2026-12-09), mirroring the
@@ -1063,7 +1066,10 @@ pub async fn coin_toggle_hidden(user: Authenticated<User>, Params(id): Params<i6
             return Ok(admin_json(200, json!({ "ok": true, "value": value })));
         }
     }
-    Ok(admin_json(409, json!({ "ok": false, "error": "Coin changed — try again" })))
+    Ok(admin_json(
+        409,
+        json!({ "ok": false, "error": "Coin changed — try again" }),
+    ))
 }
 
 /// List-page reorder (user order 2026-12-09): POST JSON

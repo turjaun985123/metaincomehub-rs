@@ -812,7 +812,6 @@ async fn process_webhook_update(
     telegram_config: &Section<Telegram>,
     data: &serde_json::Value,
 ) -> laravel::Result<Response> {
-
     let bot_token = telegram_config.bot_token();
 
     // Live-only bot admin commands (/admin, /broadcast, /logout) are
